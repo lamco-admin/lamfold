@@ -151,12 +151,17 @@ impl<S: BlockSource> FoldFrontend<S> for Romfs<S> {
             return Err(FoldError::NotDirectory);
         }
         let mut out = Vec::new();
+        // Headers are at least 16 bytes apart, so a chain with more links than
+        // that has revisited one. A fixed bound would let a cyclic `next` cost a
+        // million reads per listing, and `lookup` lists the directory each time.
+        let max_links = self.src.len() / 16;
         let mut o = head.info; // first child header
-                               // bound the walk so a cyclic `next` can't spin forever
-        for _ in 0..1_000_000 {
-            if o == 0 {
-                break;
+        let mut links = 0u64;
+        while o != 0 {
+            if links > max_links {
+                return Err(FoldError::Corrupt("romfs: directory chain loops"));
             }
+            links += 1;
             let h = self.read_header(o)?;
             if h.name != "." && h.name != ".." {
                 // A hard link stands for its target: Same node, same data.
