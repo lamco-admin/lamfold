@@ -23,3 +23,5 @@ AGENTS.md
 *-checkpoint.md
 **/research-checkpoints/
 /docs/internal/
+/fuzz-*.log
+logs/
