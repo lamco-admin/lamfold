@@ -196,9 +196,14 @@ impl<S: BlockSource> FoldFrontend<S> for Cramfs<S> {
             return Ok(0);
         }
         let data = self.read_whole(&inode)?;
-        let start = off as usize;
-        let n = core::cmp::min(buf.len(), data.len().saturating_sub(start));
-        buf[..n].copy_from_slice(&data[start..start + n]);
+        // The inode's size is a claim: the blocks can decompress to less, so the
+        // offset may lie past the data that's actually there.
+        let tail = usize::try_from(off)
+            .ok()
+            .and_then(|start| data.get(start..))
+            .unwrap_or(&[]);
+        let n = core::cmp::min(buf.len(), tail.len());
+        buf[..n].copy_from_slice(&tail[..n]);
         Ok(n)
     }
 
