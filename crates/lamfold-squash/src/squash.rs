@@ -59,6 +59,13 @@ pub struct SquashFs<S: BlockSource> {
     by_ref: BTreeMap<u64, NodeId>,
 }
 
+/// Table starts and block pointers are u64s from the image, so adding a small
+/// delta to one can wrap.
+fn offset_in_image(base: u64, delta: u64) -> Result<u64> {
+    base.checked_add(delta)
+        .ok_or(FoldError::Corrupt("squashfs: offset out of range"))
+}
+
 impl<S: BlockSource> SquashFs<S> {
     /// Decompress one metadata block at absolute offset `at`; returns its bytes
     /// and the offset of the following block.
@@ -69,13 +76,13 @@ impl<S: BlockSource> SquashFs<S> {
         let uncompressed = h & 0x8000 != 0;
         let len = usize::from(h & 0x7FFF);
         let mut raw = vec![0u8; len];
-        self.src.read_at(at + 2, &mut raw)?;
+        self.src.read_at(offset_in_image(at, 2)?, &mut raw)?;
         let data = if uncompressed {
             raw
         } else {
             decode(self.codec, &raw, META_MAX)?
         };
-        Ok((data, at + 2 + len as u64))
+        Ok((data, offset_in_image(at, 2 + len as u64)?))
     }
 
     /// Read `length` bytes starting at `offset` within the metadata block at
@@ -287,8 +294,10 @@ impl<S: BlockSource> SquashFs<S> {
         let meta_blk = u64::from(idx / 512);
         let in_block = (idx % 512) as usize;
         let mut ptr = [0u8; 8];
-        self.src
-            .read_at(self.fragment_table_start + meta_blk * 8, &mut ptr)?;
+        self.src.read_at(
+            offset_in_image(self.fragment_table_start, meta_blk * 8)?,
+            &mut ptr,
+        )?;
         let entry_block = u64::from_le_bytes(ptr);
         let fe = self.read_meta_span(entry_block, in_block * 16, 16)?;
         let start = le_u64(&fe, 0)?;

@@ -157,6 +157,13 @@ pub struct Erofs<S: BlockSource> {
     compr_cfgs_off: u64,
 }
 
+/// Both operands come from the image (a block address and a file offset up to
+/// the inode's claimed size), so a hostile volume can make the sum wrap.
+fn offset_on_disk(base: u64, delta: u64) -> Result<u64> {
+    base.checked_add(delta)
+        .ok_or(FoldError::Corrupt("erofs: data offset out of range"))
+}
+
 impl<S: BlockSource> Erofs<S> {
     fn parse_inode(&mut self, nid: u64) -> Result<()> {
         if self.inodes.contains_key(&nid) {
@@ -176,7 +183,8 @@ impl<S: BlockSource> Erofs<S> {
         let extended = format & 1 != 0;
         let inode_size = if extended { 64 } else { 32 };
         if extended {
-            self.src.read_at(off + 32, &mut hdr[32..64])?;
+            self.src
+                .read_at(offset_on_disk(off, 32)?, &mut hdr[32..64])?;
         }
         let xattr_icount = le_u16(&hdr, 2)?;
         let xattr_size = if xattr_icount == 0 {
@@ -235,7 +243,8 @@ impl<S: BlockSource> Erofs<S> {
         match layout {
             FLAT_PLAIN => {
                 let base = u64::from(raw_blkaddr) * bs;
-                self.src.read_at(base + off, &mut buf[..total])?;
+                self.src
+                    .read_at(offset_on_disk(base, off)?, &mut buf[..total])?;
                 Ok(total)
             }
             FLAT_INLINE => {
@@ -244,9 +253,9 @@ impl<S: BlockSource> Erofs<S> {
                 let mut p = off;
                 while p < end {
                     let (disk, seg_end) = if p < full_bytes {
-                        (base + p, core::cmp::min(end, full_bytes))
+                        (offset_on_disk(base, p)?, core::cmp::min(end, full_bytes))
                     } else {
-                        (inline_off + (p - full_bytes), end)
+                        (offset_on_disk(inline_off, p - full_bytes)?, end)
                     };
                     let n = (seg_end - p) as usize;
                     let bo = (p - off) as usize;
