@@ -229,7 +229,7 @@ impl<S: BlockSource> Erofs<S> {
         if off >= size {
             return Ok(0);
         }
-        let end = core::cmp::min(off + buf.len() as u64, size);
+        let end = core::cmp::min(off.saturating_add(buf.len() as u64), size);
         let total = (end - off) as usize;
         let bs = self.block_size;
         match layout {
@@ -709,7 +709,7 @@ impl<S: BlockSource> FoldFrontend<S> for Erofs<S> {
             return Ok(0);
         }
         let bs = self.block_size;
-        let end = core::cmp::min(off + buf.len() as u64, size);
+        let end = core::cmp::min(off.saturating_add(buf.len() as u64), size);
         let mut block = vec![0u8; bs as usize];
         let mut produced = 0;
         let mut block_start = (off / bs) * bs;
