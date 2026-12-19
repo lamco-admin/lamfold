@@ -94,3 +94,27 @@ jobs:
         with:
           tool: cargo-deny
       - run: cargo deny check
+
+  fuzz-smoke:
+    # Every reader parses bytes an attacker controls (an ISO, an initramfs, an
+    # image on a USB stick), so each target gets a short run, weekly and on every
+    # PR, to surface crashes and out-of-memory aborts. Seeded from the test
+    # fixtures, because a walk target gets nowhere from an empty corpus.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      - run: ./fuzz/seed-corpus.sh
+      - name: smoke each fuzz target (60s)
+        run: |
+          for target in $(cargo fuzz list); do
+            echo "::group::fuzz $target"
+            cargo fuzz run "$target" --target x86_64-unknown-linux-gnu -- -max_total_time=60 -rss_limit_mb=2048 -timeout=10
+            echo "::endgroup::"
+          done

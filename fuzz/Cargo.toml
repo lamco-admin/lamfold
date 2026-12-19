@@ -1,0 +1,94 @@
+[package]
+name = "lamfold-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+authors = [
+    "Greg Lamberson <greg@lamco.io>",
+    "Lamco Development LLC <office@lamco.io>",
+]
+license = "MIT OR Apache-2.0"
+
+# Standalone workspace so cargo-fuzz's nightly + libfuzzer-sys stay out of the
+# lamfold workspace's stable build (same arrangement as lamlvm and lambutter).
+[workspace]
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+lamfold = { path = "../crates/lamfold" }
+lamfold-cpio = { path = "../crates/lamfold-cpio" }
+lamfold-cramfs = { path = "../crates/lamfold-cramfs" }
+lamfold-erofs = { path = "../crates/lamfold-erofs", features = ["deflate", "zstd", "lzma"] }
+lamfold-iso = { path = "../crates/lamfold-iso" }
+lamfold-romfs = { path = "../crates/lamfold-romfs" }
+lamfold-squash = { path = "../crates/lamfold-squash" }
+lamfold-udf = { path = "../crates/lamfold-udf" }
+
+[[bin]]
+name = "fuzz_erofs_walk"
+path = "fuzz_targets/fuzz_erofs_walk.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_iso_walk"
+path = "fuzz_targets/fuzz_iso_walk.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_squash_walk"
+path = "fuzz_targets/fuzz_squash_walk.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_udf_walk"
+path = "fuzz_targets/fuzz_udf_walk.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_cpio_walk"
+path = "fuzz_targets/fuzz_cpio_walk.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_romfs_walk"
+path = "fuzz_targets/fuzz_romfs_walk.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_cramfs_walk"
+path = "fuzz_targets/fuzz_cramfs_walk.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_block_decode"
+path = "fuzz_targets/fuzz_block_decode.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_stream_decode"
+path = "fuzz_targets/fuzz_stream_decode.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_microlzma_decode"
+path = "fuzz_targets/fuzz_microlzma_decode.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_lz4_dict_decode"
+path = "fuzz_targets/fuzz_lz4_dict_decode.rs"
+test = false
+doc = false
