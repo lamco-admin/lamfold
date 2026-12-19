@@ -181,10 +181,12 @@ impl<S: BlockSource> Udf<S> {
             }
             // short_ad: position @4; long_ad: logical block @4 (partition ref @8).
             let block = u32::from_le_bytes([c[4], c[5], c[6], c[7]]);
-            ex.push(Extent {
-                lba: (etype == 0).then_some(self.partition_start + block),
-                len,
-            });
+            let lba = if etype == 0 {
+                Some(address_in_partition(self.partition_start, block)?)
+            } else {
+                None
+            };
+            ex.push(Extent { lba, len });
         }
         Ok(FileData::Extents(ex))
     }
@@ -277,12 +279,12 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
         }
 
         // File Set Descriptor → root directory ICB.
-        let fsd = me.read_block(partition_start + fsd_lb)?;
+        let fsd = me.read_block(address_in_partition(partition_start, fsd_lb)?)?;
         if le_u16(&fsd, 0)? != TAG_FILE_SET {
             return Err(FoldError::Corrupt("udf: no File Set Descriptor"));
         }
         let root_icb_lb = le_u32(&fsd, 404)?; // Root Directory ICB long_ad
-        let root_fe_lba = partition_start + root_icb_lb;
+        let root_fe_lba = address_in_partition(partition_start, root_icb_lb)?;
         let root = me.read_fe(root_fe_lba)?;
         me.intern(root_fe_lba, root); // node 0
         Ok(me)
@@ -387,6 +389,13 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
 
 /// Parse File Identifier Descriptors over a directory's data, returning
 /// (name, child File Entry LBA) for each non-parent, non-deleted entry.
+/// Both operands come from the image, so a hostile volume can make the sum wrap.
+fn address_in_partition(partition_start: u32, block: u32) -> Result<u32> {
+    partition_start
+        .checked_add(block)
+        .ok_or(FoldError::Corrupt("udf: block address out of range"))
+}
+
 fn parse_fids(data: &[u8], partition_start: u32) -> Result<Vec<(String, u32)>> {
     let mut out = Vec::new();
     let mut p = 0;
@@ -403,7 +412,10 @@ fn parse_fids(data: &[u8], partition_start: u32) -> Result<Vec<(String, u32)>> {
             .get(fi_off..fi_off + l_fi)
             .ok_or(FoldError::Corrupt("udf: FID name out of bounds"))?;
         if fc & 0x08 == 0 && fc & 0x04 == 0 {
-            out.push((decode_udf_name(fi)?, partition_start + icb_lb));
+            out.push((
+                decode_udf_name(fi)?,
+                address_in_partition(partition_start, icb_lb)?,
+            ));
         }
         let total = (38 + l_iu + l_fi + 3) & !3; // pad to a 4-byte boundary
         if total == 0 {
