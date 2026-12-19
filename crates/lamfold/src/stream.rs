@@ -277,14 +277,20 @@ fn xz(input: &[u8], max_out: usize) -> Result<(Vec<u8>, usize)> {
     Ok((out, input.len() - rest.len()))
 }
 
+/// The dictionary `xz -9` and `lzma -9` write.
+#[cfg(feature = "codec-xz")]
+const LZMA_PRESET_9_DICT: usize = 64 << 20;
+
 #[cfg(feature = "codec-xz")]
 fn lzma(input: &[u8], max_out: usize) -> Result<(Vec<u8>, usize)> {
     use lzma_rust2::Read as _;
     let mut rest: &[u8] = input;
     // The 13-byte header carries the properties, the dictionary size and the
-    // size (or "unknown", ended by a marker). No memory limit beyond the
-    // dictionary the header names.
-    let mut rdr = lzma_rust2::LzmaReader::new_mem_limit(&mut rest, u32::MAX, None)
+    // size (or "unknown", ended by a marker). The header can name a dictionary
+    // of up to 4 GiB, so bound it by the output cap, but never below what the
+    // encoders write at their highest preset.
+    let dict_limit_kib = u32::try_from(max_out.max(LZMA_PRESET_9_DICT) / 1024).unwrap_or(u32::MAX);
+    let mut rdr = lzma_rust2::LzmaReader::new_mem_limit(&mut rest, dict_limit_kib, None)
         .map_err(|_| FoldError::Corrupt("lzma_header"))?;
     let out = read_all_capped!(rdr, max_out, "lzma read failed");
     drop(rdr);
