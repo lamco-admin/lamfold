@@ -126,7 +126,10 @@ impl<S: BlockSource> SquashFs<S> {
 
     /// Parse the inode at the given inode reference `(block << 16) | offset`.
     fn parse_inode(&mut self, inode_ref: u64) -> Result<SquashInode> {
-        let abs = self.inode_table_start + (inode_ref >> 16);
+        let abs = self
+            .inode_table_start
+            .checked_add(inode_ref >> 16)
+            .ok_or(FoldError::Corrupt("squashfs: inode reference out of range"))?;
         let off = (inode_ref & 0xFFFF) as usize;
         let itype = le_u16(&self.read_meta_span(abs, off, 16)?, 0)?;
         match itype {
