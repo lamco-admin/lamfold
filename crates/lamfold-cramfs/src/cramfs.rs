@@ -12,8 +12,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use lamfold::{
-    checked_full_read_len, decode, BlockSource, Codec, DirEntry, FileKind, FoldError, FoldFrontend,
-    Metadata, NodeId, Result, SubstrateCtx,
+    checked_block_len, checked_full_read_len, decode, BlockSource, Codec, DirEntry, FileKind,
+    FoldError, FoldFrontend, Metadata, NodeId, Result, SubstrateCtx,
 };
 
 const MAGIC: u32 = 0x28CD_3D45;
@@ -80,7 +80,12 @@ impl<S: BlockSource> Cramfs<S> {
                 // a hole: the page is all zeros
                 out.resize(out.len() + want, 0);
             } else {
-                let mut comp = vec![0u8; (end - start) as usize];
+                // `end` is an on-disk pointer: bound the buffer by the image and by
+                // the substrate's block cap before allocating for it.
+                if end > self.src.len() {
+                    return Err(FoldError::Corrupt("cramfs: block past end of image"));
+                }
+                let mut comp = vec![0u8; checked_block_len(end - start)?];
                 self.src.read_at(start, &mut comp)?;
                 out.extend_from_slice(&decode(Codec::Zlib, &comp, want)?);
             }
