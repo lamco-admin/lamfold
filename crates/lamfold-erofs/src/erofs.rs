@@ -739,7 +739,12 @@ impl<S: BlockSource> FoldFrontend<S> for Erofs<S> {
                 buf[dst_lo..dst_lo + cnt].copy_from_slice(&block[src_lo..src_lo + cnt]);
                 produced += cnt;
             }
-            block_start += bs;
+            // A claimed size near u64::MAX puts the last block's successor past
+            // the end of the address space; that block was the last one.
+            let Some(next) = block_start.checked_add(bs) else {
+                break;
+            };
+            block_start = next;
         }
         Ok(produced)
     }
