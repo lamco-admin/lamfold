@@ -350,9 +350,13 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
         let want = core::cmp::min(buf.len() as u64, inode.size - off) as usize;
         match &inode.data {
             FileData::Inline(b) => {
-                let start = off as usize;
-                let n = core::cmp::min(want, b.len().saturating_sub(start));
-                buf[..n].copy_from_slice(&b[start..start + n]);
+                // The recorded size is a claim; the inline bytes can be fewer.
+                let tail = usize::try_from(off)
+                    .ok()
+                    .and_then(|start| b.get(start..))
+                    .unwrap_or(&[]);
+                let n = core::cmp::min(want, tail.len());
+                buf[..n].copy_from_slice(&tail[..n]);
                 Ok(n)
             }
             FileData::Extents(ex) => {
