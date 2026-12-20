@@ -28,8 +28,10 @@ crate keeps its own changelog.
   `VerityDigest` (the bytes, `as_bytes()`, and the algorithm that made it) in
   place of the `Sha256Digest` alias, which is removed, and
   `MerkleVerifier::measurement` returns it. Pass `HashAlgorithm::Sha256` to get
-  the old behavior. `cargo semver-checks` reports the removed function, the
-  removed alias and the changed signature.
+  the old behavior. `cargo semver-checks` reports the removed function
+  (`function_missing`) and the changed parameter count of `over`
+  (`method_parameter_count_changed`); it doesn't detect the removed alias or the
+  changed return type of `measurement`.
 
 ### Fixed
 
