@@ -55,6 +55,16 @@ crate keeps its own changelog.
   kernel's fs-verity range up to the largest page size) or a salt over
   `MAX_SALT_LEN` (32) is `FoldError::Unsupported`, and a block longer than the
   block size is `FoldError::VerifyFailed`.
+- `MerkleVerifier::verify_block` no longer accepts a truncated or empty block
+  whenever the missing tail is zeros. fs-verity hashes the last block of a file
+  zero-padded, and the verifier didn't know the file's length, so the last byte
+  of a 4097-byte file ending in zero verified as `[0x00]` and as an empty slice,
+  and a second block that was zeros after offset 100 verified as its first 100
+  bytes. The verifier records the file length now and requires a block to be
+  exactly the length the file gives it: A full block, or, only for the last
+  block, the bytes up to the end of the file. A mismatch is
+  `FoldError::VerifyFailed("block length mismatch")`. The `node` argument is
+  still ignored (the verifier is for one file), which the docs say now.
 
 ### Added
 
@@ -67,6 +77,7 @@ crate keeps its own changelog.
   does. `decode` and `microlzma_block_decode` keep their signatures and use
   `DEFAULT_MAX_LZMA_DICT_BYTES`.
 - `MIN_BLOCK_LOG`, `MAX_BLOCK_LOG` and `MAX_SALT_LEN`, the verity bounds.
+- `MerkleVerifier::file_len`.
 
 ### Changed
 

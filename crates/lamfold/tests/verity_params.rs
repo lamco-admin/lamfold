@@ -1,5 +1,5 @@
-//! The verity API validates every parameter up front and refuses an oversize
-//! block.
+//! The verity API validates every parameter up front, and a block verifies
+//! only at the length the file gives it.
 //!
 //! The oracle digests come from `fsverity digest --hash-alg=sha256
 //! --block-size=N` (fsverity-utils) over a ramp file (byte `i` is `i % 256`).
@@ -140,11 +140,8 @@ fn verifier(data: &[u8]) -> MerkleVerifier {
     MerkleVerifier::over(data, 12, b"").unwrap()
 }
 
-fn too_long(r: Result<(), FoldError>) -> bool {
-    matches!(
-        r,
-        Err(FoldError::VerifyFailed("block longer than the block size"))
-    )
+fn mismatch(r: Result<(), FoldError>) -> bool {
+    matches!(r, Err(FoldError::VerifyFailed("block length mismatch")))
 }
 
 #[test]
@@ -152,8 +149,79 @@ fn a_block_longer_than_the_block_size_is_refused() {
     let data = ramp(3 * 4096);
     let v = verifier(&data);
     for len in [4097, 8192, 1 << 20] {
-        assert!(too_long(v.verify_block(0, 0, &ramp(len))), "{len} bytes");
+        assert!(mismatch(v.verify_block(0, 0, &ramp(len))), "{len} bytes");
     }
-    assert!(too_long(v.verify_block(0, 8192, &ramp(4097))));
+    // The tail block too: the file ends there.
+    assert!(mismatch(v.verify_block(0, 8192, &ramp(4097))));
+}
+
+#[test]
+fn a_short_block_verifies_only_at_the_end_of_the_file() {
+    // 4097 bytes whose last byte is zero: The tail hashes the same zero-padded
+    // whether or not the byte is present, which is the gap this closes.
+    let mut data = ramp(4097);
+    data[4096] = 0;
+    let v = verifier(&data);
     assert!(v.verify_block(0, 0, &data[..4096]).is_ok());
+    assert!(v.verify_block(0, 4096, &data[4096..]).is_ok());
+    assert!(mismatch(v.verify_block(0, 4096, &[])));
+    assert!(mismatch(v.verify_block(0, 4096, &[0u8; 2])));
+    assert!(mismatch(v.verify_block(0, 4096, &[0u8; 4096])));
+    // A short or empty first block is never valid when the file goes on.
+    assert!(mismatch(v.verify_block(0, 0, &data[..4095])));
+    assert!(mismatch(v.verify_block(0, 0, &[])));
+
+    // 8192 bytes whose second block is zeros after offset 100.
+    let mut data = ramp(8192);
+    data[4096 + 100..].fill(0);
+    let v = verifier(&data);
+    assert!(v.verify_block(0, 4096, &data[4096..]).is_ok());
+    assert!(mismatch(v.verify_block(0, 4096, &data[4096..4096 + 100])));
+    assert!(mismatch(v.verify_block(0, 4096, &[])));
+}
+
+#[test]
+fn the_last_block_of_an_exact_multiple_is_a_full_block() {
+    let data = ramp(2 * 4096);
+    let v = verifier(&data);
+    assert!(v.verify_block(0, 4096, &data[4096..]).is_ok());
+    assert!(mismatch(v.verify_block(0, 4096, &data[4096..8191])));
+    assert!(v.verify_block(0, 8192, &[]).is_err());
+}
+
+#[test]
+fn an_empty_block_is_never_valid_and_an_empty_file_has_no_blocks() {
+    let v = verifier(&[]);
+    assert_eq!(v.file_len(), 0);
+    for offset in [0u64, 4096, 1 << 40] {
+        assert!(v.verify_block(0, offset, &[]).is_err(), "offset {offset}");
+    }
+    let data = ramp(100);
+    let v = verifier(&data);
+    assert!(v.verify_block(0, 0, &data).is_ok());
+    assert!(mismatch(v.verify_block(0, 0, &[])));
+    assert!(matches!(
+        v.verify_block(0, 4096, &[]),
+        Err(FoldError::VerifyFailed("block past Merkle tree"))
+    ));
+    assert!(matches!(
+        v.verify_block(0, u64::MAX - 4095, &[]),
+        Err(FoldError::VerifyFailed("block past Merkle tree"))
+    ));
+}
+
+#[test]
+fn every_length_at_every_block_of_a_small_file_is_decided_by_the_rule() {
+    // 2.5 blocks of 1 KiB: A block verifies only at its exact genuine length.
+    let data = ramp(2560);
+    let v = MerkleVerifier::over(&data, 10, b"").unwrap();
+    for (idx, want_len) in [(0usize, 1024usize), (1, 1024), (2, 512)] {
+        let offset = (idx * 1024) as u64;
+        for len in 0..=2048 {
+            let block = &ramp(4096)[..len];
+            let genuine = &data[idx * 1024..idx * 1024 + want_len];
+            let result = v.verify_block(0, offset, if len == want_len { genuine } else { block });
+            assert_eq!(result.is_ok(), len == want_len, "block {idx}, {len} bytes");
+        }
+    }
 }

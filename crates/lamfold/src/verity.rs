@@ -145,8 +145,8 @@ fn merkle_root(data: &[u8], bs: usize, salt_prefix: &[u8]) -> Sha256Digest {
 }
 
 /// A [`Verifier`] over a single trusted file's content (the dm-verity/composefs
-/// block-level model). Holds the trusted leaf-hash layer and the fs-verity
-/// measurement; [`Verifier::verify_block`] recomputes each block's
+/// block-level model). Holds the trusted leaf-hash layer, the file's length and
+/// the fs-verity measurement; [`Verifier::verify_block`] recomputes each block's
 /// hash as it is read and refuses any mismatch, so tampered media fails the read
 /// instead of being trusted.
 ///
@@ -157,6 +157,7 @@ pub struct MerkleVerifier {
     block_size: usize,
     salt_prefix: Vec<u8>,
     leaves: Vec<Sha256Digest>,
+    file_len: u64,
     measurement: Sha256Digest,
 }
 
@@ -176,6 +177,7 @@ impl MerkleVerifier {
             block_size,
             salt_prefix,
             leaves,
+            file_len: data.len() as u64,
             measurement: fsverity_digest_sha256(data, block_log, salt)?,
         })
     }
@@ -189,11 +191,19 @@ impl MerkleVerifier {
     pub fn block_size(&self) -> usize {
         self.block_size
     }
+
+    /// The length of the file the verifier was built over.
+    pub fn file_len(&self) -> u64 {
+        self.file_len
+    }
 }
 
 impl Verifier for MerkleVerifier {
-    /// `data` is the block at `offset`, which must be block-aligned and at most
-    /// one block long.
+    /// `data` is the block at `offset`, which must be block-aligned. Its length
+    /// must be exactly the file's: a full block, or, only for the last block of
+    /// the file, the bytes up to the end of the file. fs-verity hashes that last
+    /// block zero-padded, so a shorter or empty block would otherwise verify
+    /// whenever the missing tail was zeros.
     fn verify_block(&self, _node: NodeId, offset: u64, data: &[u8]) -> Result<()> {
         if !offset.is_multiple_of(self.block_size as u64) {
             return Err(FoldError::VerifyFailed("unaligned verify offset"));
@@ -202,8 +212,10 @@ impl Verifier for MerkleVerifier {
             .ok()
             .and_then(|idx| self.leaves.get(idx))
             .ok_or(FoldError::VerifyFailed("block past Merkle tree"))?;
-        if data.len() > self.block_size {
-            return Err(FoldError::VerifyFailed("block longer than the block size"));
+        // A leaf exists, so `offset` is inside the file and `left` is at least 1.
+        let left = self.file_len - offset;
+        if data.len() as u64 != left.min(self.block_size as u64) {
+            return Err(FoldError::VerifyFailed("block length mismatch"));
         }
         if hash_block(&self.salt_prefix, data, self.block_size) == *want {
             Ok(())
