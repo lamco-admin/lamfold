@@ -14,6 +14,7 @@
 
 use alloc::vec::Vec;
 
+use crate::dict_limit::DEFAULT_MAX_LZMA_DICT_BYTES;
 use crate::error::{FoldError, Result};
 use crate::read_cap::checked_block_len;
 
@@ -39,15 +40,30 @@ pub enum Codec {
 /// size the filesystem recorded for this block; it bounds the output (and is
 /// required by the size-less block codecs, lz4/lzo). The declared size is capped
 /// via [`checked_block_len`] *before* any allocation — the decompression-bomb
-/// guard.
+/// guard. An xz stream may declare a dictionary of up to
+/// [`DEFAULT_MAX_LZMA_DICT_BYTES`]; use [`decode_with_dict_limit`] to change
+/// that.
 pub fn decode(codec: Codec, input: &[u8], expected_len: usize) -> Result<Vec<u8>> {
+    decode_with_dict_limit(codec, input, expected_len, DEFAULT_MAX_LZMA_DICT_BYTES)
+}
+
+/// [`decode`] with an explicit cap on the dictionary an xz stream may declare
+/// ([`Codec::Xz`] only; the other codecs ignore it). A stream that declares a
+/// dictionary over `max_dict_bytes` is refused as [`FoldError::Decompress`]
+/// before the dictionary is allocated, whatever `expected_len` is.
+pub fn decode_with_dict_limit(
+    codec: Codec,
+    input: &[u8],
+    expected_len: usize,
+    max_dict_bytes: usize,
+) -> Result<Vec<u8>> {
     // Bomb guard: refuse an absurd declared output before allocating for it.
     let _ = checked_block_len(expected_len as u64)?;
     match codec {
         Codec::Deflate => inflate_raw(input, expected_len),
         Codec::Zlib => inflate_zlib(input, expected_len),
         Codec::Lz4 => lz4_block(input, expected_len),
-        Codec::Xz => xz_decode(input, expected_len),
+        Codec::Xz => xz_decode(input, expected_len, max_dict_bytes),
         Codec::Zstd => zstd_decode(input, expected_len),
         Codec::Lzo => lzo_decode(input, expected_len),
     }
@@ -99,7 +115,26 @@ pub fn microlzma_block_decode(
     dict_size: u32,
     expected_len: usize,
 ) -> Result<Vec<u8>> {
-    use lzma_rust2::Read as _;
+    microlzma_block_decode_with_dict_limit(
+        span,
+        props,
+        dict_size,
+        expected_len,
+        DEFAULT_MAX_LZMA_DICT_BYTES,
+    )
+}
+
+/// [`microlzma_block_decode`] with an explicit cap on the window, which is
+/// `max(dict_size, expected_len)`. A window over `max_dict_bytes` is refused as
+/// [`FoldError::Decompress`] before it's allocated.
+#[cfg(feature = "codec-xz")]
+pub fn microlzma_block_decode_with_dict_limit(
+    span: &[u8],
+    props: u8,
+    dict_size: u32,
+    expected_len: usize,
+    max_dict_bytes: usize,
+) -> Result<Vec<u8>> {
     let _ = checked_block_len(expected_len as u64)?;
     let (&discard, body) = span
         .split_first()
@@ -109,33 +144,22 @@ pub fn microlzma_block_decode(
     stream.push(0x00u8);
     stream.extend_from_slice(body);
     let window = core::cmp::max(dict_size, expected_len as u32);
-    let mut rdr = lzma_rust2::LzmaReader::new_with_props(
-        stream.as_slice(),
-        expected_len as u64,
-        props,
-        window,
-        None,
-    )
-    .map_err(|_| FoldError::Decompress("erofs microlzma: init"))?;
-    let mut out = alloc::vec![0u8; expected_len];
-    let mut filled = 0;
-    while filled < expected_len {
-        let n = rdr
-            .read(&mut out[filled..])
-            .map_err(|_| FoldError::Decompress("erofs microlzma: read"))?;
-        if n == 0 {
-            break;
-        }
-        filled += n;
-    }
-    if filled != expected_len {
-        return Err(FoldError::Decompress("erofs microlzma: short output"));
-    }
-    Ok(out)
+    crate::lzma_decode::lzma_raw_block(&stream, props, window, expected_len, max_dict_bytes)
 }
 
 #[cfg(not(feature = "codec-xz"))]
 pub fn microlzma_block_decode(_: &[u8], _: u8, _: u32, _: usize) -> Result<Vec<u8>> {
+    Err(FoldError::Unsupported("codec-xz feature disabled"))
+}
+
+#[cfg(not(feature = "codec-xz"))]
+pub fn microlzma_block_decode_with_dict_limit(
+    _: &[u8],
+    _: u8,
+    _: u32,
+    _: usize,
+    _: usize,
+) -> Result<Vec<u8>> {
     Err(FoldError::Unsupported("codec-xz feature disabled"))
 }
 
@@ -198,27 +222,12 @@ fn zstd_decode(_: &[u8], _: usize) -> Result<Vec<u8>> {
 }
 
 #[cfg(feature = "codec-xz")]
-fn xz_decode(input: &[u8], expected_len: usize) -> Result<Vec<u8>> {
-    use lzma_rust2::Read as _;
-    // `false` = a single xz stream (the per-block shape squashfs/erofs emit).
-    let mut rdr = lzma_rust2::XzReader::new(input, false);
-    let mut out = alloc::vec![0u8; expected_len];
-    let mut filled = 0;
-    while filled < expected_len {
-        let n = rdr
-            .read(&mut out[filled..])
-            .map_err(|_| FoldError::Decompress("xz read failed"))?;
-        if n == 0 {
-            break;
-        }
-        filled += n;
-    }
-    out.truncate(filled);
-    Ok(out)
+fn xz_decode(input: &[u8], expected_len: usize, max_dict_bytes: usize) -> Result<Vec<u8>> {
+    crate::lzma_decode::xz_block(input, expected_len, max_dict_bytes)
 }
 
 #[cfg(not(feature = "codec-xz"))]
-fn xz_decode(_: &[u8], _: usize) -> Result<Vec<u8>> {
+fn xz_decode(_: &[u8], _: usize, _: usize) -> Result<Vec<u8>> {
     Err(FoldError::Unsupported("codec-xz feature disabled"))
 }
 

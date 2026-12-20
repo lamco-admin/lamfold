@@ -61,3 +61,14 @@ pub(crate) fn lzma_alone_mem_limit_kib(max_dict_bytes: usize) -> u32 {
     let dict = u32::try_from(max_dict_bytes).unwrap_or(u32::MAX) & !15;
     lzma_rust2::lzma_get_memory_usage(dict, 8, 4).unwrap_or(u32::MAX)
 }
+
+/// The memory limit in KiB for an xz stream's decoder. lzma-rust2 charges a
+/// block the dictionary plus a fixed 64 KiB of buffers (`lzma2_get_memory_usage`),
+/// which is at least what its sans-I/O decoder asks for, so a dictionary at the
+/// cap is always accepted. xz encodes a dictionary as `2^n` or `3 * 2^(n-1)`,
+/// so the fixed allowance never lets a different encodable size through.
+#[cfg(feature = "codec-xz")]
+pub(crate) fn xz_mem_limit_kib(max_dict_bytes: usize) -> u32 {
+    let dict = u32::try_from(max_dict_bytes).unwrap_or(u32::MAX) & !15;
+    lzma_rust2::lzma2_get_memory_usage(dict)
+}

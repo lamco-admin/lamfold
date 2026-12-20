@@ -50,6 +50,12 @@ sha2 = { workspace = true, optional = true }
 [dev-dependencies]
 # The lzo round-trip test needs lzokay's encoder; production stays decode-only.
 lzokay = { workspace = true, features = ["compress", "decompress", "alloc"] }
+# Turns on lzma-rust2's `std` feature in every test build. Anything else in a
+# consumer's build can do the same, and lzma-rust2 then stops exporting its own
+# `Read` (a private `use` of `std::io::Read` takes its place), so a crate that
+# names `lzma_rust2::Read` fails to compile with E0603. This keeps that
+# breakage caught: See tests/lzma_std_feature.rs.
+lzma-rust2 = { workspace = true, features = ["std"] }
 
 [package.metadata.docs.rs]
 all-features = true

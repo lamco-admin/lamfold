@@ -34,6 +34,8 @@ mod codec;
 mod dict_limit;
 mod error;
 mod frontend;
+#[cfg(feature = "codec-xz")]
+mod lzma_decode;
 mod path;
 mod read_cap;
 mod source;
@@ -43,7 +45,10 @@ mod verify;
 mod verity;
 
 pub use cache::BlockCache;
-pub use codec::{decode, lz4_block_with_dict, microlzma_block_decode, Codec};
+pub use codec::{
+    decode, decode_with_dict_limit, lz4_block_with_dict, microlzma_block_decode,
+    microlzma_block_decode_with_dict_limit, Codec,
+};
 pub use dict_limit::DEFAULT_MAX_LZMA_DICT_BYTES;
 pub use error::{FoldError, Result};
 pub use frontend::{DirEntry, FileKind, FoldFrontend, Metadata, NodeId, SubstrateCtx};

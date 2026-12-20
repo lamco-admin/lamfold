@@ -19,6 +19,19 @@ crate keeps its own changelog.
   The bound is now `DEFAULT_MAX_LZMA_DICT_BYTES` (64 MiB, the dictionary of the
   highest preset of the tools that write these streams), and it is checked
   against the header's dictionary field itself.
+- Every xz and lzma entry point bounds the dictionary the stream declares,
+  through one module: `decode(Codec::Xz, ..)`, `decode_stream` for xz and
+  `.lzma`, and `microlzma_block_decode` (the EROFS path, whose window is
+  `max(dict_size, expected_len)`). An 88-byte `.xz` stream that declared a 1 GiB
+  dictionary made `decode` and `decode_stream` allocate and touch 1 GiB (a peak
+  of 1026 MiB resident). It's refused as `FoldError::Decompress` before anything
+  is allocated now (a peak of 8 MiB for the whole test binary). The xz paths and
+  the EROFS path had no bound at all.
+- The crate no longer fails to compile (E0603, "trait `Read` is private") when
+  anything else in the build turns on lzma-rust2's `std` feature. It named
+  `lzma_rust2::Read`, which lzma-rust2 stops exporting in that case. The
+  decoders now drive lzma-rust2's sans-I/O `XzStream` and `LzmaStream`, which
+  also report exactly how much input a stream used.
 
 ### Added
 
@@ -26,6 +39,20 @@ crate keeps its own changelog.
   of the tools that write these streams) and `decode_stream_with_dict_limit`,
   which takes the dictionary cap as an argument. `decode_stream` keeps its
   signature and uses the default. The cap is independent of the output cap.
+- `decode_with_dict_limit` and `microlzma_block_decode_with_dict_limit`, which
+  take the dictionary cap as an argument like `decode_stream_with_dict_limit`
+  does. `decode` and `microlzma_block_decode` keep their signatures and use
+  `DEFAULT_MAX_LZMA_DICT_BYTES`.
+
+### Changed
+
+- The `lzma-rust2` requirement is `>=0.25.0, <0.28` (was `^0.19.0`, which
+  meant 0.19 only), and the lock moves to 0.27.0. 0.25.0 is the first release
+  whose sans-I/O decoders take a memory limit. Tested at 0.25.0, 0.26.1 and
+  0.27.0.
+- An xz block that chains more than one non-LZMA2 filter (for example two
+  branch converters) is refused; lzma-rust2's sans-I/O decoder takes one
+  filter before LZMA2, which covers what `xz` and `mksquashfs` write.
 
 ## [0.1.5] - 2026-10-15
 

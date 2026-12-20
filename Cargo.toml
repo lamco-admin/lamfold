@@ -50,7 +50,13 @@ lz4_flex = { version = "0.13.0", default-features = false, features = ["safe-dec
 # decision 21: ruzstd ^0.9.1 across the LamBoot crates). Debian carries a relax
 # patch until its archive has 0.9.1.
 ruzstd = { version = "0.9.1", default-features = false }
-lzma-rust2 = { version = "0.19.0", default-features = false, features = ["xz"] }
+# 0.25.0 is the first release whose sans-I/O decoders (XzStream, LzmaStream)
+# take a memory limit; lamfold bounds the dictionary through them on every xz
+# and lzma path. 0.22.0 stopped the decoder from allocating a declared dictionary
+# up front, and 0.21.0 added the memory-limit constructors on the blocking
+# readers. Tested at 0.25.0, 0.26.1 and 0.27.0; the upper bound waits for a look
+# at the 0.28 changelog, because lzma-rust2 changes signatures between 0.x minors.
+lzma-rust2 = { version = ">=0.25.0, <0.28", default-features = false, features = ["xz"] }
 lzokay = { version = "2.0.1", default-features = false, features = ["decompress", "alloc"] }
 
 # --- shepherd (integrity) ---

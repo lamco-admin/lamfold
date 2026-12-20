@@ -58,7 +58,7 @@ impl StreamCodec {
 /// stream occupied. Output beyond `max_out` is refused as
 /// [`FoldError::FileTooLarge`] before it's allocated.
 ///
-/// An LZMA stream may declare a dictionary of up to
+/// An xz or LZMA stream may declare a dictionary of up to
 /// [`DEFAULT_MAX_LZMA_DICT_BYTES`]; use [`decode_stream_with_dict_limit`] to
 /// change that.
 pub fn decode_stream(codec: StreamCodec, input: &[u8], max_out: usize) -> Result<(Vec<u8>, usize)> {
@@ -66,9 +66,11 @@ pub fn decode_stream(codec: StreamCodec, input: &[u8], max_out: usize) -> Result
 }
 
 /// [`decode_stream`] with an explicit cap on the dictionary an LZMA stream may
-/// declare. The cap is independent of `max_out`: A stream whose header names a
-/// dictionary over `max_dict_bytes` is refused as [`FoldError::Decompress`]
-/// however much output the caller allows. Other codecs ignore it.
+/// declare, for [`StreamCodec::Xz`] and [`StreamCodec::Lzma`]. The cap is
+/// independent of `max_out`: A stream that declares a dictionary over
+/// `max_dict_bytes` is refused as [`FoldError::Decompress`] however much
+/// output the caller allows, and before the dictionary is allocated. Other
+/// codecs ignore it.
 pub fn decode_stream_with_dict_limit(
     codec: StreamCodec,
     input: &[u8],
@@ -78,7 +80,7 @@ pub fn decode_stream_with_dict_limit(
     match codec {
         StreamCodec::Gzip => gzip(input, max_out),
         StreamCodec::Zstd => zstd(input, max_out),
-        StreamCodec::Xz => xz(input, max_out),
+        StreamCodec::Xz => xz(input, max_out, max_dict_bytes),
         StreamCodec::Lzma => lzma(input, max_out, max_dict_bytes),
         StreamCodec::Lz4Legacy => lz4_legacy(input, max_out),
         StreamCodec::Bzip2 => Err(FoldError::Unsupported("stream_bzip2")),
@@ -93,7 +95,7 @@ pub fn decode_stream_with_dict_limit(
     feature = "codec-zstd",
     feature = "codec-xz"
 ))]
-const CHUNK: usize = 64 * 1024;
+pub(crate) const CHUNK: usize = 64 * 1024;
 
 /// Append `chunk` to `out`, refusing to grow past `max_out`.
 #[cfg(any(
@@ -101,7 +103,7 @@ const CHUNK: usize = 64 * 1024;
     feature = "codec-zstd",
     feature = "codec-xz"
 ))]
-fn push_capped(out: &mut Vec<u8>, chunk: &[u8], max_out: usize) -> Result<()> {
+pub(crate) fn push_capped(out: &mut Vec<u8>, chunk: &[u8], max_out: usize) -> Result<()> {
     let want = out.len() + chunk.len();
     if want > max_out {
         return Err(FoldError::FileTooLarge {
@@ -116,7 +118,7 @@ fn push_capped(out: &mut Vec<u8>, chunk: &[u8], max_out: usize) -> Result<()> {
 }
 
 /// Read a `Read` source to its end into a capped buffer.
-#[cfg(any(feature = "codec-zstd", feature = "codec-xz"))]
+#[cfg(feature = "codec-zstd")]
 macro_rules! read_all_capped {
     ($reader:expr, $max_out:expr, $err:literal) => {{
         let mut out = Vec::new();
@@ -286,33 +288,17 @@ fn zstd(_: &[u8], _: usize) -> Result<(Vec<u8>, usize)> {
 // --- xz and lzma -------------------------------------------------------------
 
 #[cfg(feature = "codec-xz")]
-fn xz(input: &[u8], max_out: usize) -> Result<(Vec<u8>, usize)> {
-    use lzma_rust2::Read as _;
-    let mut rest: &[u8] = input;
-    let mut rdr = lzma_rust2::XzReader::new(&mut rest, false);
-    let out = read_all_capped!(rdr, max_out, "xz read failed");
-    drop(rdr);
-    Ok((out, input.len() - rest.len()))
+fn xz(input: &[u8], max_out: usize, max_dict_bytes: usize) -> Result<(Vec<u8>, usize)> {
+    crate::lzma_decode::xz_stream(input, max_out, max_dict_bytes)
 }
 
 #[cfg(feature = "codec-xz")]
 fn lzma(input: &[u8], max_out: usize, max_dict_bytes: usize) -> Result<(Vec<u8>, usize)> {
-    use lzma_rust2::Read as _;
-    let mut rest: &[u8] = input;
-    // The 13-byte header carries the properties, the dictionary size and the
-    // size (or "unknown", ended by a marker). It can name a dictionary of up to
-    // 4 GiB, so check that against the cap before the reader allocates it.
-    crate::dict_limit::check_lzma_alone_dict(input, max_dict_bytes)?;
-    let mem_limit_kib = crate::dict_limit::lzma_alone_mem_limit_kib(max_dict_bytes);
-    let mut rdr = lzma_rust2::LzmaReader::new_mem_limit(&mut rest, mem_limit_kib, None)
-        .map_err(|_| FoldError::Corrupt("lzma_header"))?;
-    let out = read_all_capped!(rdr, max_out, "lzma read failed");
-    drop(rdr);
-    Ok((out, input.len() - rest.len()))
+    crate::lzma_decode::lzma_alone_stream(input, max_out, max_dict_bytes)
 }
 
 #[cfg(not(feature = "codec-xz"))]
-fn xz(_: &[u8], _: usize) -> Result<(Vec<u8>, usize)> {
+fn xz(_: &[u8], _: usize, _: usize) -> Result<(Vec<u8>, usize)> {
     Err(FoldError::Unsupported("codec-xz feature disabled"))
 }
 
