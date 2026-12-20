@@ -60,4 +60,7 @@ pub use source::{BlockSource, SliceSource};
 pub use stream::{decode_stream, decode_stream_with_dict_limit, StreamCodec};
 pub use verify::{NoVerifier, Verifier};
 #[cfg(feature = "verify")]
-pub use verity::{fsverity_digest_sha256, MerkleVerifier, Sha256Digest, DEFAULT_BLOCK_LOG};
+pub use verity::{
+    fsverity_digest_sha256, MerkleVerifier, Sha256Digest, DEFAULT_BLOCK_LOG, MAX_BLOCK_LOG,
+    MAX_SALT_LEN, MIN_BLOCK_LOG,
+};

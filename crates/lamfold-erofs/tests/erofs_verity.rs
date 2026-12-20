@@ -21,7 +21,7 @@ fn shepherd_passes_genuine_and_refuses_tampered() {
     let genuine = big_content();
     // The trusted reference: leaf hashes + fs-verity measurement over the
     // genuine content. The measurement is the signable trust anchor.
-    let verifier = MerkleVerifier::over(&genuine, DEFAULT_BLOCK_LOG, b"");
+    let verifier = MerkleVerifier::over(&genuine, DEFAULT_BLOCK_LOG, b"").unwrap();
     assert_ne!(verifier.measurement(), [0u8; 32]);
 
     // Genuine image: every one of big.dat's 74 blocks verifies as it is read.

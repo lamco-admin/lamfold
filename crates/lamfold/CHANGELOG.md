@@ -7,6 +7,13 @@ crate keeps its own changelog.
 
 ## [Unreleased]
 
+### Breaking changes
+
+- `verify` feature: `fsverity_digest_sha256` and `MerkleVerifier::over` return
+  `Result`, because they validate their parameters now (see Fixed), where they
+  returned the digest and the verifier directly. `cargo semver-checks` doesn't
+  detect a changed return type.
+
 ### Fixed
 
 - The legacy `.lzma` reader in `decode_stream` bounds the dictionary a header
@@ -37,6 +44,17 @@ crate keeps its own changelog.
   before decoding, so a 5-byte record that decodes to nothing cost an 8 MiB
   fill (13.9 microseconds per input byte, with no output). A block now gets at
   most 255 times its compressed size, the most LZ4 can expand it, up to 8 MiB.
+- The verity code no longer hangs, aborts or panics on parameters a caller can
+  reach. `verify_block` with more data than a block panicked in a debug build
+  and looped for good in a release build. `fsverity_digest_sha256` and
+  `MerkleVerifier::over` with a `block_log` of 5 or less never finished (0
+  allocated until the process aborted), and with 64 or more panicked or
+  shifted by the wrong count. A salt over 32 bytes was cut in the descriptor
+  but fully hashed. Every parameter is validated up front now: A `block_log`
+  outside `MIN_BLOCK_LOG..=MAX_BLOCK_LOG` (10 to 16, 1 KiB to 64 KiB, the
+  kernel's fs-verity range up to the largest page size) or a salt over
+  `MAX_SALT_LEN` (32) is `FoldError::Unsupported`, and a block longer than the
+  block size is `FoldError::VerifyFailed`.
 
 ### Added
 
@@ -48,6 +66,7 @@ crate keeps its own changelog.
   take the dictionary cap as an argument like `decode_stream_with_dict_limit`
   does. `decode` and `microlzma_block_decode` keep their signatures and use
   `DEFAULT_MAX_LZMA_DICT_BYTES`.
+- `MIN_BLOCK_LOG`, `MAX_BLOCK_LOG` and `MAX_SALT_LEN`, the verity bounds.
 
 ### Changed
 

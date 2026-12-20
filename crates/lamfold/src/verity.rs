@@ -35,14 +35,46 @@ pub type Sha256Digest = [u8; 32];
 /// fs-verity's default block size is 4 KiB (`log2 = 12`).
 pub const DEFAULT_BLOCK_LOG: u8 = 12;
 
+/// The least `block_log` accepted: 1 KiB blocks. The kernel rejects a Merkle
+/// tree block size under 1024 bytes (`log_blocksize < 10` in
+/// `fs/verity/open.c`), and a measurement over smaller blocks isn't an
+/// fs-verity measurement. (dm-verity takes blocks down to the device's logical
+/// block size, 512 bytes, but this module computes fs-verity measurements.)
+pub const MIN_BLOCK_LOG: u8 = 10;
+
+/// The most `block_log` accepted: 64 KiB blocks. The kernel limits the block
+/// size to the page size (`log_blocksize > PAGE_SHIFT`), and 64 KiB is the
+/// largest page size Linux supports.
+pub const MAX_BLOCK_LOG: u8 = 16;
+
+/// The longest salt fs-verity takes (`FS_VERITY_MAX_SALT_SIZE`); the
+/// descriptor's salt field is 32 bytes.
+pub const MAX_SALT_LEN: usize = 32;
+
 const HASH_LEN: usize = 32;
 const SHA256_INPUT_BLOCK: usize = 64; // salt is padded to a multiple of this
+
+/// Refuse a `block_log` outside [`MIN_BLOCK_LOG`]..=[`MAX_BLOCK_LOG`] and a salt
+/// over [`MAX_SALT_LEN`] bytes, returning the block size.
+fn checked_params(block_log: u8, salt: &[u8]) -> Result<usize> {
+    if !(MIN_BLOCK_LOG..=MAX_BLOCK_LOG).contains(&block_log) {
+        return Err(FoldError::Unsupported("verity block_log out of range"));
+    }
+    if salt.len() > MAX_SALT_LEN {
+        return Err(FoldError::Unsupported("verity salt over 32 bytes"));
+    }
+    Ok(1usize << block_log)
+}
 
 /// Compute the fs-verity file digest ("measurement") of `data` with SHA-256, the
 /// given `block_log` (log2 of the block size, e.g. 12 for 4 KiB), and an optional
 /// `salt`. Byte-identical to `fsverity digest --hash-alg=sha256`.
-pub fn fsverity_digest_sha256(data: &[u8], block_log: u8, salt: &[u8]) -> Sha256Digest {
-    let bs = 1usize << block_log;
+///
+/// `block_log` must be in [`MIN_BLOCK_LOG`]..=[`MAX_BLOCK_LOG`] and `salt` at
+/// most [`MAX_SALT_LEN`] bytes; anything else is [`FoldError::Unsupported`]
+/// rather than a hang, an abort or a measurement the kernel would refuse.
+pub fn fsverity_digest_sha256(data: &[u8], block_log: u8, salt: &[u8]) -> Result<Sha256Digest> {
+    let bs = checked_params(block_log, salt)?;
     let root = merkle_root(data, bs, &padded_salt(salt));
 
     // struct fsverity_descriptor (256 bytes), then SHA-256 over it.
@@ -50,15 +82,14 @@ pub fn fsverity_digest_sha256(data: &[u8], block_log: u8, salt: &[u8]) -> Sha256
     desc[0] = 1; // version
     desc[1] = 1; // hash_algorithm = SHA-256
     desc[2] = block_log;
-    desc[3] = salt.len() as u8;
-    // [4..8] reserved (was sig_size) = 0
+    desc[3] = salt.len() as u8; // at most 32, checked above
+                                // [4..8] reserved (was sig_size) = 0
     desc[8..16].copy_from_slice(&(data.len() as u64).to_le_bytes());
     desc[16..16 + HASH_LEN].copy_from_slice(&root); // root_hash field is 64 B; high 32 stay 0
-    let sl = core::cmp::min(salt.len(), 32);
-    desc[80..80 + sl].copy_from_slice(&salt[..sl]); // salt field (32 B)
-                                                    // [112..256] reserved = 0
+    desc[80..80 + salt.len()].copy_from_slice(salt); // salt field (32 B)
+                                                     // [112..256] reserved = 0
 
-    Sha256::digest(desc).into()
+    Ok(Sha256::digest(desc).into())
 }
 
 /// fs-verity pads the salt to a multiple of the hash's input block (64 B for
@@ -80,7 +111,7 @@ fn hash_block(salt_prefix: &[u8], block: &[u8], bs: usize) -> Sha256Digest {
     let mut h = Sha256::new();
     h.update(salt_prefix);
     h.update(block);
-    let mut pad = bs - block.len();
+    let mut pad = bs.saturating_sub(block.len());
     let zeros = [0u8; SHA256_INPUT_BLOCK];
     while pad > 0 {
         let n = core::cmp::min(pad, zeros.len());
@@ -115,9 +146,13 @@ fn merkle_root(data: &[u8], bs: usize, salt_prefix: &[u8]) -> Sha256Digest {
 
 /// A [`Verifier`] over a single trusted file's content (the dm-verity/composefs
 /// block-level model). Holds the trusted leaf-hash layer and the fs-verity
-/// measurement; [`Verifier::verify_block`] recomputes each block's hash as it is
-/// read and refuses any mismatch — so tampered media fails the read instead of
-/// being trusted.
+/// measurement; [`Verifier::verify_block`] recomputes each block's
+/// hash as it is read and refuses any mismatch, so tampered media fails the read
+/// instead of being trusted.
+///
+/// The verifier is for one file: The `node` a frontend passes to `verify_block`
+/// is ignored, so a shared verifier checks every node against this file's
+/// leaves.
 pub struct MerkleVerifier {
     block_size: usize,
     salt_prefix: Vec<u8>,
@@ -128,23 +163,21 @@ pub struct MerkleVerifier {
 impl MerkleVerifier {
     /// Build a verifier over `data` (the genuine content) with the given block
     /// size and salt. The leaf hashes become the trusted reference; the
-    /// fs-verity measurement is the signable trust anchor.
-    pub fn over(data: &[u8], block_log: u8, salt: &[u8]) -> Self {
-        let block_size = 1usize << block_log;
+    /// fs-verity measurement is the signable trust anchor. `block_log` and
+    /// `salt` are bounded as for [`fsverity_digest_sha256`].
+    pub fn over(data: &[u8], block_log: u8, salt: &[u8]) -> Result<Self> {
+        let block_size = checked_params(block_log, salt)?;
         let salt_prefix = padded_salt(salt);
-        let mut leaves = Vec::with_capacity(data.len().div_ceil(block_size));
-        let mut i = 0;
-        while i < data.len() {
-            let end = core::cmp::min(i + block_size, data.len());
-            leaves.push(hash_block(&salt_prefix, &data[i..end], block_size));
-            i += block_size;
-        }
-        Self {
+        let leaves = data
+            .chunks(block_size)
+            .map(|block| hash_block(&salt_prefix, block, block_size))
+            .collect();
+        Ok(Self {
             block_size,
             salt_prefix,
             leaves,
-            measurement: fsverity_digest_sha256(data, block_log, salt),
-        }
+            measurement: fsverity_digest_sha256(data, block_log, salt)?,
+        })
     }
 
     /// The fs-verity measurement (the trust anchor a signer would attest).
@@ -159,15 +192,19 @@ impl MerkleVerifier {
 }
 
 impl Verifier for MerkleVerifier {
+    /// `data` is the block at `offset`, which must be block-aligned and at most
+    /// one block long.
     fn verify_block(&self, _node: NodeId, offset: u64, data: &[u8]) -> Result<()> {
         if !offset.is_multiple_of(self.block_size as u64) {
             return Err(FoldError::VerifyFailed("unaligned verify offset"));
         }
-        let idx = (offset / self.block_size as u64) as usize;
-        let want = self
-            .leaves
-            .get(idx)
+        let want = usize::try_from(offset / self.block_size as u64)
+            .ok()
+            .and_then(|idx| self.leaves.get(idx))
             .ok_or(FoldError::VerifyFailed("block past Merkle tree"))?;
+        if data.len() > self.block_size {
+            return Err(FoldError::VerifyFailed("block longer than the block size"));
+        }
         if hash_block(&self.salt_prefix, data, self.block_size) == *want {
             Ok(())
         } else {
@@ -220,7 +257,7 @@ mod tests {
             ),
         ];
         for (n, want) in cases {
-            let got = fsverity_digest_sha256(&ramp(n), DEFAULT_BLOCK_LOG, b"");
+            let got = fsverity_digest_sha256(&ramp(n), DEFAULT_BLOCK_LOG, b"").unwrap();
             assert_eq!(hexs(&got), want, "size {n}");
         }
     }
@@ -228,11 +265,11 @@ mod tests {
     #[test]
     fn verifier_accepts_good_blocks_and_rejects_tampered() {
         let data = ramp(4097); // two blocks: a full block + a 1-byte tail
-        let v = MerkleVerifier::over(&data, DEFAULT_BLOCK_LOG, b"");
+        let v = MerkleVerifier::over(&data, DEFAULT_BLOCK_LOG, b"").unwrap();
         // The measurement equals the standalone digest.
         assert_eq!(
             v.measurement(),
-            fsverity_digest_sha256(&data, DEFAULT_BLOCK_LOG, b"")
+            fsverity_digest_sha256(&data, DEFAULT_BLOCK_LOG, b"").unwrap()
         );
         // Genuine blocks verify.
         assert!(v.verify_block(7, 0, &data[..4096]).is_ok());
@@ -252,8 +289,8 @@ mod tests {
     #[test]
     fn salt_changes_the_measurement() {
         let data = ramp(5000);
-        let plain = fsverity_digest_sha256(&data, DEFAULT_BLOCK_LOG, b"");
-        let salted = fsverity_digest_sha256(&data, DEFAULT_BLOCK_LOG, b"pepper");
+        let plain = fsverity_digest_sha256(&data, DEFAULT_BLOCK_LOG, b"").unwrap();
+        let salted = fsverity_digest_sha256(&data, DEFAULT_BLOCK_LOG, b"pepper").unwrap();
         assert_ne!(plain, salted);
     }
 }
