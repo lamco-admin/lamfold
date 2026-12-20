@@ -21,6 +21,7 @@ use crate::read_cap::checked_block_len;
 /// The compressors a Family-A read-only format can use, matched to the crate
 /// that decodes each (`the lamfold design spec` §5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Codec {
     /// Raw DEFLATE (no header) — erofs `deflate`.
     Deflate,

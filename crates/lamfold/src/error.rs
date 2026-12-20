@@ -8,6 +8,7 @@ pub type Result<T> = core::result::Result<T, FoldError>;
 /// `&'static str` token (never an allocated string) so the type stays cheap and
 /// `no_std`-friendly, and so callers can log a stable token.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum FoldError {
     /// Path component or node not found.
     NotFound,

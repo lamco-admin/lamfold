@@ -21,6 +21,7 @@ use crate::verify::Verifier;
 pub type NodeId = u64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FileKind {
     Regular,
     Directory,

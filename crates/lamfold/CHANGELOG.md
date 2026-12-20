@@ -13,6 +13,13 @@ crate keeps its own changelog.
   `Result`, because they validate their parameters now (see Fixed), where they
   returned the digest and the verifier directly. `cargo semver-checks` doesn't
   detect a changed return type.
+- `FoldError`, `Codec` and `FileKind` are `#[non_exhaustive]` (as `StreamCodec`
+  already was), so a variant can be added later without another breaking
+  release. A downstream `match` on any of them needs a wildcard arm. The
+  frontends in this workspace already had one, and LamBoot's
+  `fs_backend_lamfold` matches `FoldError` and `FileKind` exhaustively, so it
+  needs arms for them. `cargo semver-checks` flags exactly this
+  (`enum_marked_non_exhaustive`, for those three enums).
 
 ### Fixed
 
