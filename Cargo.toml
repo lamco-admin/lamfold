@@ -16,12 +16,12 @@ members = ["crates/*"]
 # See RELEASING.md. Shared metadata below stays shared.
 [workspace.package]
 edition = "2021"
-# The honest floor of the current dependency set (ruzstd 0.8.3 needs 1.87; every
-# other pin is lower). Not an artificial hold: the Debian path builds on the
+# The honest floor of the locked dependency set (sha2 0.11.3 needs 1.88; ruzstd
+# needs 1.87; every other pin is lower). Not an artificial hold: the Debian path builds on the
 # archive's *current* stable rustc (~1.96 — both the from-source `-Zbuild-std`
 # binary build and a debcargo upload land in unstable/sid), so there is no
 # old-stable MSRV constraint to satisfy. Bump freely as the dep floor moves.
-rust-version = "1.87"
+rust-version = "1.88"
 license = "MIT OR Apache-2.0"
 authors = [
     "Greg Lamberson <greg@lamco.io>",

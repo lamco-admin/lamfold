@@ -99,6 +99,12 @@ crate keeps its own changelog.
   in a build only beneath `lzokay`, which depends on it. The README, the crate
   docs and `NOTICE` no longer say it does the parsing, `NOTICE` no longer lists
   `heapless` (never a dependency), and it lists `sha2` and what sits under it.
+- The `sha2` lock moves from 0.11.0 to 0.11.3, and the minimum supported Rust
+  version is 1.88 (was 1.87) because 0.11.3 declares it. The `sha2` requirement
+  is still `^0.11.0`. 0.11.3 still raises the future-incompatibility warning
+  that 0.11.0 did when building for x86_64-unknown-uefi ("enabling the `sse`
+  target feature on the current target is unsupported", in sha2's
+  `x86_sha.rs`); that's sha2's code, not lamfold's.
 
 ## [0.1.5] - 2026-10-15
 

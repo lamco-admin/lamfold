@@ -14,7 +14,7 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  MSRV: "1.87"
+  MSRV: "1.88"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
