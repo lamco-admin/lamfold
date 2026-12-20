@@ -124,6 +124,18 @@ crate keeps its own changelog.
   levels with exactly full and partly full top blocks) all verify, and a flipped
   bit in the data, in every hash block of small trees, in a spread of large
   ones, in the root and in the meaningful superblock fields is refused.
+- `codec-zstd-zrip`, an **experimental** cargo feature, off by default and not in
+  the default set: zstd decoding through zrip 0.8 (MIT, `alloc` only, no
+  `unsafe`) in place of ruzstd, behind the same `decode`, `decode_into` and
+  `decode_stream`. **zrip isn't packaged in Debian**, so the Debian and default
+  builds stay on ruzstd; the feature needs Rust 1.89. The decoders agree on
+  every byte of 294 frames made by `zstd` 1.5.7. They differ on malformed or
+  unusual frames: ruzstd accepts a wrong content checksum, a wrong content size
+  and some corrupt sequences that C zstd and zrip refuse; with zrip, `decode`
+  reports a frame longer than `expected_len` where ruzstd cuts it, `decode`
+  skips a skippable frame ahead of the frame where ruzstd refuses it, and a
+  declared window of 128 MiB to 2 GiB is accepted where ruzstd refuses it. The
+  README lists them.
 - `VerityDigest` compares in constant time (an in-house loop, no `subtle`
   dependency), builds from bytes or hex (`VerityDigest::new`, `from_hex`), and
   prints as lowercase hex (`{:x}`). `HashAlgorithm::digest_len`, `name` and

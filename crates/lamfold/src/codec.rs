@@ -120,6 +120,7 @@ pub fn decode_into_with_dict_limit(
     feature = "codec-deflate",
     feature = "codec-lz4",
     feature = "codec-zstd",
+    feature = "codec-zstd-zrip",
     feature = "codec-xz",
     feature = "codec-lzo"
 ))]
@@ -341,27 +342,12 @@ fn lz4_block(_: &[u8], _: usize) -> Result<Vec<u8>> {
     Err(FoldError::Unsupported("codec-lz4 feature disabled"))
 }
 
-#[cfg(feature = "codec-zstd")]
+#[cfg(any(feature = "codec-zstd", feature = "codec-zstd-zrip"))]
 fn zstd_decode(input: &[u8], expected_len: usize) -> Result<Vec<u8>> {
-    use ruzstd::io::Read as _;
-    let mut dec = ruzstd::decoding::StreamingDecoder::new(input)
-        .map_err(|_| FoldError::Decompress("zstd frame init failed"))?;
-    let mut out = alloc::vec![0u8; expected_len];
-    let mut filled = 0;
-    while filled < expected_len {
-        let n = dec
-            .read(&mut out[filled..])
-            .map_err(|_| FoldError::Decompress("zstd read failed"))?;
-        if n == 0 {
-            break;
-        }
-        filled += n;
-    }
-    out.truncate(filled);
-    Ok(out)
+    crate::zstd_backend::block_to_vec(input, expected_len)
 }
 
-#[cfg(not(feature = "codec-zstd"))]
+#[cfg(not(any(feature = "codec-zstd", feature = "codec-zstd-zrip")))]
 fn zstd_decode(_: &[u8], _: usize) -> Result<Vec<u8>> {
     Err(FoldError::Unsupported("codec-zstd feature disabled"))
 }
@@ -443,31 +429,12 @@ fn lz4_block_into(_: &[u8], _: &mut [u8]) -> Result<usize> {
     Err(FoldError::Unsupported("codec-lz4 feature disabled"))
 }
 
-#[cfg(feature = "codec-zstd")]
+#[cfg(any(feature = "codec-zstd", feature = "codec-zstd-zrip"))]
 fn zstd_into(input: &[u8], out: &mut [u8]) -> Result<usize> {
-    use ruzstd::io::Read as _;
-    let mut dec = ruzstd::decoding::StreamingDecoder::new(input)
-        .map_err(|_| FoldError::Decompress("zstd frame init failed"))?;
-    let mut filled = 0;
-    while let Some(room) = out.get_mut(filled..).filter(|room| !room.is_empty()) {
-        let n = dec
-            .read(room)
-            .map_err(|_| FoldError::Decompress("zstd read failed"))?;
-        if n == 0 {
-            return Ok(filled);
-        }
-        filled += n;
-    }
-    // The buffer is full. One more byte from the frame means it was too small.
-    let mut probe = [0u8; 1];
-    match dec.read(&mut probe) {
-        Ok(0) => Ok(filled),
-        Ok(_) => Err(output_too_small(out.len())),
-        Err(_) => Err(FoldError::Decompress("zstd read failed")),
-    }
+    crate::zstd_backend::block_into(input, out)
 }
 
-#[cfg(not(feature = "codec-zstd"))]
+#[cfg(not(any(feature = "codec-zstd", feature = "codec-zstd-zrip")))]
 fn zstd_into(_: &[u8], _: &mut [u8]) -> Result<usize> {
     Err(FoldError::Unsupported("codec-zstd feature disabled"))
 }

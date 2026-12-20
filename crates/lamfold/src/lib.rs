@@ -49,6 +49,8 @@ mod stream;
 mod verify;
 #[cfg(feature = "verify")]
 mod verity;
+#[cfg(any(feature = "codec-zstd", feature = "codec-zstd-zrip"))]
+mod zstd_backend;
 
 pub use cache::BlockCache;
 pub use codec::{

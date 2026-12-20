@@ -2,11 +2,12 @@
 //! counterparts: the same bytes on a buffer that fits, and an error (never a
 //! panic, never a silent cut) on one that doesn't.
 
-use lamfold::{decode, decode_into, decode_into_with_dict_limit, Codec, FoldError};
+use lamfold::{decode, decode_into, Codec, FoldError};
 
 // `xz --format=raw --lzma1=preset=6,dict=1MiB,lc=3,lp=0,pb=2` of PAYLOAD. The raw
 // stream's first byte is the 0x00 the MicroLZMA span replaces with its discard
 // slot.
+#[cfg(feature = "codec-xz")]
 const MICROLZMA_RAW: &[u8] = &[
     0x00, 0x36, 0x9a, 0x48, 0x8e, 0x63, 0xfd, 0x31, 0xda, 0x65, 0xd4, 0x7a, 0x14, 0x84, 0x27, 0xca,
     0xae, 0xa6, 0xa7, 0xc1, 0x4e, 0x69, 0x75, 0x92, 0x90, 0x09, 0x94, 0x79, 0x55, 0xfe, 0x5e, 0x52,
@@ -15,6 +16,7 @@ const MICROLZMA_RAW: &[u8] = &[
     0xaa, 0x7f, 0x7f, 0xc7, 0xdd, 0xbb, 0xd6, 0x59, 0x63, 0xff, 0xff, 0x63, 0x2c, 0x00, 0x00,
 ];
 
+#[cfg(feature = "codec-xz")]
 const XZ_PAYLOAD: &[u8] = &[
     0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00, 0x00, 0x04, 0xe6, 0xd6, 0xb4, 0x46, 0x04, 0xc0, 0x50, 0x80,
     0x0a, 0x21, 0x01, 0x16, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2d, 0x8a, 0xaa, 0xa6,
@@ -27,10 +29,18 @@ const XZ_PAYLOAD: &[u8] = &[
     0x0a, 0x4b, 0x38, 0x62, 0xb1, 0xc4, 0x67, 0xfb, 0x02, 0x00, 0x00, 0x00, 0x00, 0x04, 0x59, 0x5a,
 ];
 
+#[cfg(feature = "codec-xz")]
 fn payload() -> Vec<u8> {
     b"microlzma payload: the quick brown fox jumps over the lazy dog. ".repeat(20)
 }
 
+#[cfg(any(
+    feature = "codec-deflate",
+    feature = "codec-lz4",
+    feature = "codec-lzo",
+    feature = "codec-zstd",
+    feature = "codec-zstd-zrip"
+))]
 fn sample(len: usize) -> Vec<u8> {
     (0..len)
         .map(|i| {
@@ -102,7 +112,7 @@ fn lz4_matches_decode() {
     }
 }
 
-#[cfg(feature = "codec-zstd")]
+#[cfg(any(feature = "codec-zstd", feature = "codec-zstd-zrip"))]
 #[test]
 fn zstd_matches_decode() {
     use ruzstd::encoding::{compress_to_vec, CompressionLevel};
@@ -132,6 +142,7 @@ fn lzo_matches_decode() {
 #[cfg(feature = "codec-xz")]
 #[test]
 fn xz_matches_decode_and_refuses_a_short_buffer() {
+    use lamfold::decode_into_with_dict_limit;
     check(Codec::Xz, XZ_PAYLOAD, &payload());
     // The dictionary cap still applies on this path.
     let mut out = vec![0u8; payload().len()];

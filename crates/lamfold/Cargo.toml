@@ -36,6 +36,7 @@ std = []
 codec-deflate = ["dep:miniz_oxide"]
 codec-lz4 = ["dep:lz4_flex"]
 codec-zstd = ["dep:ruzstd"]
+codec-zstd-zrip = ["dep:zrip"]
 codec-xz = ["dep:lzma-rust2"]
 codec-lzo = ["dep:lzokay"]
 verify = ["dep:sha2"]
@@ -44,6 +45,7 @@ verify = ["dep:sha2"]
 miniz_oxide = { workspace = true, optional = true }
 lz4_flex = { workspace = true, optional = true }
 ruzstd = { workspace = true, optional = true }
+zrip = { workspace = true, optional = true }
 lzma-rust2 = { workspace = true, optional = true }
 lzokay = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }

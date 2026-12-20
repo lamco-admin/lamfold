@@ -92,7 +92,7 @@ pub fn decode_stream_with_dict_limit(
 /// already checked against the cap.
 #[cfg(any(
     feature = "codec-deflate",
-    feature = "codec-zstd",
+    all(feature = "codec-zstd", not(feature = "codec-zstd-zrip")),
     feature = "codec-xz"
 ))]
 pub(crate) const CHUNK: usize = 64 * 1024;
@@ -100,7 +100,7 @@ pub(crate) const CHUNK: usize = 64 * 1024;
 /// Append `chunk` to `out`, refusing to grow past `max_out`.
 #[cfg(any(
     feature = "codec-deflate",
-    feature = "codec-zstd",
+    all(feature = "codec-zstd", not(feature = "codec-zstd-zrip")),
     feature = "codec-xz"
 ))]
 pub(crate) fn push_capped(out: &mut Vec<u8>, chunk: &[u8], max_out: usize) -> Result<()> {
@@ -115,25 +115,6 @@ pub(crate) fn push_capped(out: &mut Vec<u8>, chunk: &[u8], max_out: usize) -> Re
         .map_err(|_| FoldError::Decompress("stream output allocation failed"))?;
     out.extend_from_slice(chunk);
     Ok(())
-}
-
-/// Read a `Read` source to its end into a capped buffer.
-#[cfg(feature = "codec-zstd")]
-macro_rules! read_all_capped {
-    ($reader:expr, $max_out:expr, $err:literal) => {{
-        let mut out = Vec::new();
-        let mut chunk = alloc::vec![0u8; CHUNK];
-        loop {
-            let n = $reader
-                .read(&mut chunk)
-                .map_err(|_| FoldError::Decompress($err))?;
-            if n == 0 {
-                break;
-            }
-            push_capped(&mut out, &chunk[..n], $max_out)?;
-        }
-        out
-    }};
 }
 
 // --- gzip --------------------------------------------------------------------
@@ -247,9 +228,8 @@ fn gzip(_: &[u8], _: usize) -> Result<(Vec<u8>, usize)> {
 
 // --- zstd --------------------------------------------------------------------
 
-#[cfg(feature = "codec-zstd")]
+#[cfg(any(feature = "codec-zstd", feature = "codec-zstd-zrip"))]
 fn zstd(input: &[u8], max_out: usize) -> Result<(Vec<u8>, usize)> {
-    use ruzstd::io::Read as _;
     const FRAME_MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
 
     let mut rest: &[u8] = input;
@@ -257,21 +237,21 @@ fn zstd(input: &[u8], max_out: usize) -> Result<(Vec<u8>, usize)> {
     let mut frames = 0usize;
     loop {
         // A skippable frame: Magic 0x184D2A50..5F, a 4-byte size, then data.
-        if rest.len() >= 8 && rest[0] & 0xf0 == 0x50 && rest[1..4] == [0x2a, 0x4d, 0x18] {
-            let size = u32::from_le_bytes([rest[4], rest[5], rest[6], rest[7]]) as usize;
-            rest = rest
-                .get(8 + size..)
-                .ok_or(FoldError::Corrupt("zstd_truncated"))?;
-            continue;
+        if let Some(&[first, 0x2a, 0x4d, 0x18, s0, s1, s2, s3]) = rest.first_chunk::<8>() {
+            if first & 0xf0 == 0x50 {
+                let size = u32::from_le_bytes([s0, s1, s2, s3]) as usize;
+                rest = size
+                    .checked_add(8)
+                    .and_then(|skip| rest.get(skip..))
+                    .ok_or(FoldError::Corrupt("zstd_truncated"))?;
+                continue;
+            }
         }
         if !rest.starts_with(&FRAME_MAGIC) {
             break;
         }
-        let mut dec = ruzstd::decoding::StreamingDecoder::new(&mut rest)
-            .map_err(|_| FoldError::Decompress("zstd frame init failed"))?;
-        let frame = read_all_capped!(dec, max_out - out.len(), "zstd read failed");
-        drop(dec);
-        push_capped(&mut out, &frame, max_out)?;
+        let used = crate::zstd_backend::frame_into_vec(rest, &mut out, max_out)?;
+        rest = rest.get(used..).unwrap_or_default();
         frames += 1;
     }
     if frames == 0 {
@@ -280,7 +260,7 @@ fn zstd(input: &[u8], max_out: usize) -> Result<(Vec<u8>, usize)> {
     Ok((out, input.len() - rest.len()))
 }
 
-#[cfg(not(feature = "codec-zstd"))]
+#[cfg(not(any(feature = "codec-zstd", feature = "codec-zstd-zrip")))]
 fn zstd(_: &[u8], _: usize) -> Result<(Vec<u8>, usize)> {
     Err(FoldError::Unsupported("codec-zstd feature disabled"))
 }

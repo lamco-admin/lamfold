@@ -53,6 +53,11 @@ ruzstd = { version = "0.9.1", default-features = false }
 # up front, and 0.21.0 added the memory-limit constructors on the blocking
 # readers. Tested at 0.25.0, 0.26.1 and 0.27.0; the upper bound waits for a look
 # at the 0.28 changelog, because lzma-rust2 changes signatures between 0.x minors.
+# Opt-in alternative zstd decoder (the `codec-zstd-zrip` feature, off by default
+# and not packaged in Debian). `alloc` only: no `std`, no `simd` (which brings in
+# `fearless_simd`'s unsafe), no encoder features. MIT. Needs Rust 1.89, one more
+# than the workspace MSRV, so only a build with that feature on needs it.
+zrip = { version = "0.8.37", default-features = false, features = ["alloc"] }
 lzma-rust2 = { version = ">=0.25.0, <0.28", default-features = false, features = ["xz"] }
 lzokay = { version = "2.0.1", default-features = false, features = ["decompress", "alloc"] }
 
