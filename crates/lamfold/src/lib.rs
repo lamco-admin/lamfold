@@ -31,6 +31,7 @@ extern crate alloc;
 
 mod cache;
 mod codec;
+mod dict_limit;
 mod error;
 mod frontend;
 mod path;
@@ -43,6 +44,7 @@ mod verity;
 
 pub use cache::BlockCache;
 pub use codec::{decode, lz4_block_with_dict, microlzma_block_decode, Codec};
+pub use dict_limit::DEFAULT_MAX_LZMA_DICT_BYTES;
 pub use error::{FoldError, Result};
 pub use frontend::{DirEntry, FileKind, FoldFrontend, Metadata, NodeId, SubstrateCtx};
 pub use path::{metadata_path, read_dir_path, read_path, resolve, MAX_SYMLINKS};
@@ -50,7 +52,7 @@ pub use read_cap::{
     checked_block_len, checked_full_read_len, MAX_BOOT_FILE_BYTES, MAX_DECOMPRESSED_BLOCK_BYTES,
 };
 pub use source::{BlockSource, SliceSource};
-pub use stream::{decode_stream, StreamCodec};
+pub use stream::{decode_stream, decode_stream_with_dict_limit, StreamCodec};
 pub use verify::{NoVerifier, Verifier};
 #[cfg(feature = "verify")]
 pub use verity::{fsverity_digest_sha256, MerkleVerifier, Sha256Digest, DEFAULT_BLOCK_LOG};

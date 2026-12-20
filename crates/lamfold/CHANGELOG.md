@@ -5,6 +5,28 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Each frontend
 crate keeps its own changelog.
 
+## [Unreleased]
+
+### Fixed
+
+- The legacy `.lzma` reader in `decode_stream` bounds the dictionary a header
+  declares on its own terms, not by the caller's output cap. A header naming a
+  dictionary of up to 4 GiB made the decoder try to allocate it. The first
+  version of this bound took the larger of the output cap and 64 MiB, then
+  compared that to the decoder's memory estimate, which adds about 22 KiB to
+  the dictionary, so a stream written by `xz --format=lzma -9` or `lzma -9`
+  (64 MiB) was refused whenever the cap was under about 64 MiB plus 22 KiB.
+  The bound is now `DEFAULT_MAX_LZMA_DICT_BYTES` (64 MiB, the dictionary of the
+  highest preset of the tools that write these streams), and it is checked
+  against the header's dictionary field itself.
+
+### Added
+
+- `DEFAULT_MAX_LZMA_DICT_BYTES` (64 MiB, the dictionary of the highest preset
+  of the tools that write these streams) and `decode_stream_with_dict_limit`,
+  which takes the dictionary cap as an argument. `decode_stream` keeps its
+  signature and uses the default. The cap is independent of the output cap.
+
 ## [0.1.5] - 2026-10-15
 
 ### Added
