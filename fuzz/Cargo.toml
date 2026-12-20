@@ -92,3 +92,9 @@ name = "fuzz_lz4_dict_decode"
 path = "fuzz_targets/fuzz_lz4_dict_decode.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "fuzz_verity_verify"
+path = "fuzz_targets/fuzz_verity_verify.rs"
+test = false
+doc = false
