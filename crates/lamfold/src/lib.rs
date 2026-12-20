@@ -34,6 +34,8 @@ extern crate alloc;
 mod cache;
 mod codec;
 mod dict_limit;
+#[cfg(feature = "verify")]
+mod dm_verity;
 mod error;
 mod frontend;
 #[cfg(feature = "verify")]
@@ -55,6 +57,11 @@ pub use codec::{
     microlzma_block_decode_into_with_dict_limit, microlzma_block_decode_with_dict_limit, Codec,
 };
 pub use dict_limit::DEFAULT_MAX_LZMA_DICT_BYTES;
+#[cfg(feature = "verify")]
+pub use dm_verity::{
+    DmVerityParams, DmVeritySource, DM_VERITY_MAX_BLOCK_LOG, DM_VERITY_MAX_SALT_LEN,
+    DM_VERITY_MIN_BLOCK_LOG, DM_VERITY_SUPERBLOCK_LEN,
+};
 pub use error::{FoldError, Result};
 pub use frontend::{DirEntry, FileKind, FoldFrontend, Metadata, NodeId, SubstrateCtx};
 #[cfg(feature = "verify")]

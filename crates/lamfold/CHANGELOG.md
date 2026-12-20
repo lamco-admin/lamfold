@@ -102,6 +102,28 @@ crate keeps its own changelog.
   algorithms at every block size from 1 KiB to 64 KiB, with no salt, a 13-byte
   and a 32-byte salt, and files of 0 bytes, 1 byte, one block, one block plus
   one, three blocks and a bit, a large file and a sparse one (294 digests).
+- A dm-verity hash tree reader and verifier (`verify` feature):
+  `DmVeritySource::open(data, hash, params, root)` is a `BlockSource` over the
+  data of a dm-verity device whose every read is checked against the tree, up
+  to a root hash the caller supplies and trusts. `DmVerityParams` takes the
+  kernel table's parameters or reads the `veritysetup` superblock
+  (`DmVerityParams::from_superblock`, the `"verity\0\0"` header at any offset).
+  Version 1 (salt prepended) and version 0 (salt appended) are supported;
+  SHA-256 and SHA-512 are, and any other algorithm in a superblock is
+  `FoldError::Unsupported`. Block sizes run from 512 bytes to 64 KiB
+  (`DM_VERITY_MIN_BLOCK_LOG` to `DM_VERITY_MAX_BLOCK_LOG`), a range of its own,
+  apart from fs-verity's 1 KiB floor. Memory is one data block plus one hash
+  block per tree level, each hash block is verified once and kept, and a
+  tamper in any level, a wrong root, a short source or an overflowing geometry
+  is an error. There is no signature verification and no forward error
+  correction: A block that fails its hash is an error, never repaired. The
+  oracle is `veritysetup` 2.7.5: 116 hash trees it built (both algorithms,
+  block sizes 512, 1024, 4096 and 65536 for data and hash blocks, with and
+  without salt, with a superblock at several offsets and with
+  `--no-superblock`, versions 0 and 1, from one data block to trees of four
+  levels with exactly full and partly full top blocks) all verify, and a flipped
+  bit in the data, in every hash block of small trees, in a spread of large
+  ones, in the root and in the meaningful superblock fields is refused.
 - `VerityDigest` compares in constant time (an in-house loop, no `subtle`
   dependency), builds from bytes or hex (`VerityDigest::new`, `from_hex`), and
   prints as lowercase hex (`{:x}`). `HashAlgorithm::digest_len`, `name` and

@@ -59,6 +59,8 @@ lzokay = { workspace = true, features = ["compress", "decompress", "alloc"] }
 lzma-rust2 = { workspace = true, features = ["std"] }
 # Builds the LZ4 legacy streams the tests decode.
 lz4_flex = { workspace = true }
+# Unpacks the zstd-compressed dm-verity fixtures whatever codec features are on.
+ruzstd = { workspace = true }
 
 [package.metadata.docs.rs]
 all-features = true
