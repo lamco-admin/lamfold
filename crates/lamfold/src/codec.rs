@@ -29,7 +29,15 @@ pub enum Codec {
     Lz4,
     /// XZ / LZMA / MicroLZMA — squashfs `xz`, erofs lzma. (`lzma-rust2`)
     Xz,
-    /// Zstandard — squashfs/erofs zstd. (`ruzstd`)
+    /// Zstandard — squashfs/erofs zstd. (`ruzstd`, or `zrip` with the experimental
+    /// `codec-zstd-zrip` feature.) The first frame of the input is decoded and
+    /// bytes after it are ignored. The two decoders agree on every well-formed
+    /// frame, and differ on malformed or unusual ones: ruzstd accepts a wrong
+    /// content checksum or content size that zrip refuses, [`decode`] with zrip
+    /// reports a frame longer than `expected_len` where ruzstd stops there,
+    /// zrip skips a skippable frame ahead of the frame, and zrip takes a
+    /// declared window of 128 MiB to 2 GiB that ruzstd refuses. The crate
+    /// README lists them.
     Zstd,
     /// LZO — squashfs `lzo`. (`lzokay`)
     Lzo,
