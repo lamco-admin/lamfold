@@ -32,6 +32,11 @@ crate keeps its own changelog.
   `lzma_rust2::Read`, which lzma-rust2 stops exporting in that case. The
   decoders now drive lzma-rust2's sans-I/O `XzStream` and `LzmaStream`, which
   also report exactly how much input a stream used.
+- A crafted LZ4 legacy stream no longer costs memory writes out of proportion
+  to its size. Every block was given the full 8 MiB of room and zero-filled
+  before decoding, so a 5-byte record that decodes to nothing cost an 8 MiB
+  fill (13.9 microseconds per input byte, with no output). A block now gets at
+  most 255 times its compressed size, the most LZ4 can expand it, up to 8 MiB.
 
 ### Added
 

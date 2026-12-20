@@ -318,6 +318,25 @@ const LZ4_LEGACY_BLOCK: usize = 8 << 20;
 #[cfg(feature = "codec-lz4")]
 const LZ4_LEGACY_MAX_COMPRESSED: usize = LZ4_LEGACY_BLOCK + LZ4_LEGACY_BLOCK / 255 + 16;
 
+/// LZ4 can't expand a block by more than this factor: A match of `19 + 255 * k`
+/// bytes costs a token, two offset bytes and `k` length bytes.
+#[cfg(feature = "codec-lz4")]
+const LZ4_MAX_EXPANSION: usize = 255;
+
+/// The room to give one legacy block of `compressed` bytes, and whether the
+/// caller's remaining output cap (`cap_left`) is what limited it. The room is
+/// zero-filled before decoding, so it's bounded by what `compressed` bytes can
+/// possibly produce: Handing every block the full 8 MiB made a stream of 5-byte
+/// empty blocks cost 8 MiB of memory writes per 5 input bytes.
+#[cfg(feature = "codec-lz4")]
+fn lz4_legacy_room(compressed: usize, cap_left: usize) -> (usize, bool) {
+    let most = core::cmp::min(
+        LZ4_LEGACY_BLOCK,
+        compressed.saturating_mul(LZ4_MAX_EXPANSION),
+    );
+    (core::cmp::min(most, cap_left), cap_left < most)
+}
+
 /// The legacy format is the magic, then blocks of a 4-byte little-endian
 /// compressed size and an LZ4 block, with no end marker: The stream ends where
 /// the next size can't be a block (zero, past the input, or over the bound).
@@ -340,14 +359,14 @@ fn lz4_legacy(input: &[u8], max_out: usize) -> Result<(Vec<u8>, usize)> {
         }
         let block = &input[pos + 4..pos + 4 + size];
         let start = out.len();
-        let room = core::cmp::min(LZ4_LEGACY_BLOCK, max_out - start);
+        let (room, limited_by_cap) = lz4_legacy_room(size, max_out - start);
         out.try_reserve(room)
             .map_err(|_| FoldError::Decompress("stream output allocation failed"))?;
         out.resize(start + room, 0);
         match lz4_flex::block::decompress_into(block, &mut out[start..]) {
             Ok(n) => out.truncate(start + n),
             // Out of room under the cap: The block is bigger than allowed.
-            Err(_) if room < LZ4_LEGACY_BLOCK => {
+            Err(_) if limited_by_cap => {
                 return Err(FoldError::FileTooLarge {
                     size: (start + room + 1) as u64,
                     max: max_out as u64,
@@ -413,6 +432,29 @@ mod tests {
             decode_stream(StreamCodec::Gzip, &gz, 1024),
             Err(FoldError::Corrupt("gzip_checksum"))
         ));
+    }
+
+    #[cfg(feature = "codec-lz4")]
+    #[test]
+    fn lz4_legacy_room_is_bounded_by_the_input_and_the_cap() {
+        // A 5-byte record can't expand past 255 times its block bytes.
+        assert_eq!(lz4_legacy_room(1, usize::MAX), (255, false));
+        assert_eq!(lz4_legacy_room(1, 100), (100, true));
+        assert_eq!(lz4_legacy_room(1, 255), (255, false));
+        // A block never gets more than the 8 MiB a legacy block holds.
+        assert_eq!(
+            lz4_legacy_room(1 << 20, usize::MAX),
+            (LZ4_LEGACY_BLOCK, false)
+        );
+        assert_eq!(
+            lz4_legacy_room(usize::MAX, usize::MAX),
+            (LZ4_LEGACY_BLOCK, false)
+        );
+        // The cost per input byte has a constant ceiling.
+        for size in [1, 2, 5, 100, 4096, 32768] {
+            let (room, _) = lz4_legacy_room(size, usize::MAX);
+            assert!(room <= size * LZ4_MAX_EXPANSION);
+        }
     }
 
     #[test]

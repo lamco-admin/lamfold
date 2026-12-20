@@ -56,6 +56,8 @@ lzokay = { workspace = true, features = ["compress", "decompress", "alloc"] }
 # names `lzma_rust2::Read` fails to compile with E0603. This keeps that
 # breakage caught: See tests/lzma_std_feature.rs.
 lzma-rust2 = { workspace = true, features = ["std"] }
+# Builds the LZ4 legacy streams the tests decode.
+lz4_flex = { workspace = true }
 
 [package.metadata.docs.rs]
 all-features = true
