@@ -26,9 +26,11 @@ include = [
 ]
 
 [features]
-# `std` is host-test only; the default build is no_std + alloc. Each codec is
-# opt-in so a bootloader build pulls only what its media needs; the default is
-# batteries-included (all five).
+# `std` only switches off `no_std`; the crate uses nothing from it, so it adds no
+# code. It is in the default set, which therefore builds with `std` (host use);
+# a bootloader depends with `default-features = false` and gets `no_std` + alloc.
+# Each codec is opt-in so a bootloader build pulls only what its media needs; the
+# default is batteries-included (all five codecs and `verify`).
 default = ["std", "verify", "codec-deflate", "codec-lz4", "codec-zstd", "codec-xz", "codec-lzo"]
 std = []
 codec-deflate = ["dep:miniz_oxide"]

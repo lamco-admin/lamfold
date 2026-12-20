@@ -6,11 +6,9 @@
 //! crate (see `the lamfold design spec` §3.1/§6); each is behind a cargo feature so a
 //! bootloader build pulls only what its media needs.
 //!
-//! The registry wires + tests **deflate** (raw + zlib, `miniz_oxide`) and **lz4** (block,
-//! `lz4_flex`) — the two most broadly-used (squashfs-gzip/cramfs/zisofs/
-//! erofs-deflate, and squashfs-lz4/erofs-lz4). **zstd/xz/lzo** are declared and
-//! are provided by (`ruzstd`/`lzma-rust2`/`lzokay`), where each gets a real
-//! decode arm + round-trip fixtures.
+//! The registry decodes **deflate** (raw + zlib, `miniz_oxide`), **lz4** (block,
+//! `lz4_flex`), **zstd** (`ruzstd`), **xz** (`lzma-rust2`) and **lzo**
+//! (`lzokay`), each with round-trip fixtures.
 
 use alloc::vec::Vec;
 

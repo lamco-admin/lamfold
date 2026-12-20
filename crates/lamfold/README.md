@@ -26,14 +26,15 @@ structure it reads. Spec: `the lamfold design spec`.
 | --------- | ----- |
 | `read_cap` — bounded-allocation hardening (no OOM on hostile sizes) | ✅ done + tested |
 | `BlockCache` — immutable decompressed-block LRU | ✅ done + tested |
-| `codec` registry — **deflate (raw+zlib), lz4 (block), zstd, xz, lzo** | ✅ all five wired + round-trip tested |
+| `codec` registry — **deflate (raw+zlib), lz4 (block), zstd, xz, lzo**, with a cap on the dictionary an xz or lzma stream may declare | ✅ all five wired + round-trip tested |
 | `stream`: `decode_stream` for a whole stream of unknown size (gzip, zstd, xz, legacy `.lzma`, LZ4 legacy frames), capped, reporting the input it used; `StreamCodec::sniff` | ✅ 0.1.5, used by `lamfold-cpio` for compressed initramfs members |
 | `BlockSource` / `SliceSource` — the byte source | ✅ done + tested |
 | `FoldFrontend` trait — the flock contract | ✅ defined |
 | `Verifier` (the shepherd) seam + `NoVerifier` | ✅ seam in; real fs-verity/composefs landed |
 
 Verified: builds with default features **and** `--no-default-features` (genuine
-`no_std`); 18 unit tests pass (all 5 codecs round-trip); `#![forbid(unsafe_code)]`.
+`no_std` + `alloc`, for the UEFI targets too); the unit and integration tests
+pass with every codec round-tripping; `#![forbid(unsafe_code)]`.
 
 ## Codecs (all permissive `no_std`, opt-in per cargo feature)
 
@@ -53,10 +54,14 @@ reaches the published frontends without republishing them (`RELEASING.md`).
 ## Build
 
 ```bash
-cargo build              # default: std (host) + deflate + lz4
+cargo build              # default features: std (host), verify, and all five codecs
 cargo test               # host tests
-cargo build --no-default-features --features codec-deflate,codec-lz4   # no_std check
+cargo build --no-default-features --features codec-deflate,codec-lz4   # no_std + alloc
 ```
+
+The default feature set includes `std`, which only turns off `no_std` (the crate
+uses nothing from `std`). A bootloader or other `no_std` consumer depends with
+`default-features = false` and enables the codecs it needs, as LamBoot does.
 
 The six-layer testing and fuzzing bar (`the lamfold design spec` §11) gates
 every frontend before any "functional" claim.

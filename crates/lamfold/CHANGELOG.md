@@ -105,6 +105,12 @@ crate keeps its own changelog.
   that 0.11.0 did when building for x86_64-unknown-uefi ("enabling the `sse`
   target feature on the current target is unsupported", in sha2's
   `x86_sha.rs`); that's sha2's code, not lamfold's.
+- The README, the crate docs and the `std` feature comment say what the default
+  features are: `std` is in the default set and only switches off `no_std`, and
+  the crate uses nothing from it, so `default-features = false` gives `no_std` +
+  `alloc` (what LamBoot depends on). The stale text that called zstd, xz and lzo
+  "declared" and counted 18 tests is corrected: All five codecs are wired and
+  tested.
 
 ## [0.1.5] - 2026-10-15
 

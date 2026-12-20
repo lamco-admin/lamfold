@@ -4,9 +4,9 @@
 //! substrate under thin, clean-room format frontends (the *flock*). This crate
 //! is the substrate (L2) — the shared engine every frontend sits on:
 //!
-//! * `codec` — the decompression-codec registry (deflate/lz4 wired; zstd/xz/lzo
-//!   declared), one decoder shared across all compressed formats ([`decode`],
-//!   [`lz4_block_with_dict`]).
+//! * `codec` — the decompression-codec registry (deflate, lz4, zstd, xz and lzo,
+//!   each behind a cargo feature), one decoder shared across all compressed
+//!   formats ([`decode`], [`lz4_block_with_dict`], [`microlzma_block_decode`]).
 //! * `stream` — whole-stream decoding for data of unknown size, such as a
 //!   compressed initramfs member ([`decode_stream`], [`StreamCodec`]).
 //! * [`BlockCache`] — an immutable decompressed-block LRU (read-only ⇒ no
@@ -22,6 +22,9 @@
 //! crates and depend on this one. See `the lamfold design spec`.
 //!
 //! Read-only by construction; `#![forbid(unsafe_code)]` in the substrate.
+//!
+//! With the default features the crate builds with `std`; depend on it with
+//! `default-features = false` for `no_std` + `alloc`, as a bootloader does.
 
 #![cfg_attr(not(any(test, feature = "std")), no_std)]
 #![forbid(unsafe_code)]
