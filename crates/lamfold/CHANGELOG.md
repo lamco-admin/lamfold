@@ -54,9 +54,8 @@ crate keeps its own changelog.
 - The verity code no longer hangs, aborts or panics on parameters a caller can
   reach. `verify_block` with more data than a block panicked in a debug build
   and looped for good in a release build. `fsverity_digest_sha256` and
-  `MerkleVerifier::over` with a `block_log` of 5 or less never finished (0
-  allocated until the process aborted), and with 64 or more panicked or
-  shifted by the wrong count. A salt over 32 bytes was cut in the descriptor
+  `MerkleVerifier::over` with a `block_log` of 5 or less never finished (a `block_log` of 0 allocated until the process aborted), and
+  with 64 or more panicked or shifted by the wrong count. A salt over 32 bytes was cut in the descriptor
   but fully hashed. Every parameter is validated up front now: A `block_log`
   outside `MIN_BLOCK_LOG..=MAX_BLOCK_LOG` (10 to 16, 1 KiB to 64 KiB, the
   kernel's fs-verity range up to the largest page size) or a salt over
@@ -111,6 +110,14 @@ crate keeps its own changelog.
   `alloc` (what LamBoot depends on). The stale text that called zstd, xz and lzo
   "declared" and counted 18 tests is corrected: All five codecs are wired and
   tested.
+- Development only, not in the published crate: Fuzz targets for the substrate
+  decoders and for every frontend, a long-campaign runner and a crash triage
+  script, regression seeds for each fix under `fuzz/regression/`, and CI jobs
+  that deny panic sites in library code (clippy `unwrap_used`, `expect_used`,
+  `panic`, `todo`, `unimplemented`, `unreachable`) and run each fuzz target for
+  60 seconds.
+- The frontend fixes since 0.1.5 need no substrate change. They are recorded in
+  the changelogs of lamfold-erofs, -romfs, -squash and -udf.
 
 ## [0.1.5] - 2026-10-15
 

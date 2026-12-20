@@ -4,6 +4,15 @@ All notable changes to lamfold-erofs are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- A file size or offset near the top of `u64` no longer wraps. The end of a read
+  saturates in both read paths, the sum of a block address and a file offset is
+  checked through one helper, and the block loop ends at the last block instead
+  of wrapping to the successor of `u64::MAX`.
+
 ## [0.1.3] - 2026-10-15
 
 ### Added

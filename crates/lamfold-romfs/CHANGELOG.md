@@ -4,6 +4,15 @@ All notable changes to lamfold-romfs are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- A directory chain whose next pointer loops is refused as corrupt. It made one
+  listing cost a million header reads, and a lookup lists the directory each
+  time. Headers are at least 16 bytes apart, so a chain longer than the image
+  divided by 16 has revisited one.
+
 ## [0.1.1] - 2026-10-15
 
 ### Fixed

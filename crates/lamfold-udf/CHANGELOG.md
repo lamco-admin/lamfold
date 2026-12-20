@@ -4,6 +4,16 @@ All notable changes to lamfold-udf are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- A block address (a 32-bit partition start plus a 32-bit block number) that
+  would wrap is refused. The five sites that added them (extent, file set, root
+  ICB and directory entries) go through one checked helper.
+- Inline file data is read without trusting the size the File Entry records, so
+  inline bytes shorter than that size can't make a read slice past the end.
+
 ## [0.1.1] - 2026-10-15
 
 ### Added
