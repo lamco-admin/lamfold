@@ -2,7 +2,7 @@
 //! counterparts: the same bytes on a buffer that fits, and an error (never a
 //! panic, never a silent cut) on one that doesn't.
 
-use lamfold::{decode, decode_into, Codec, FoldError};
+use lamfold::{decode_into, Codec, FoldError};
 
 // `xz --format=raw --lzma1=preset=6,dict=1MiB,lc=3,lp=0,pb=2` of PAYLOAD. The raw
 // stream's first byte is the 0x00 the MicroLZMA span replaces with its discard
@@ -53,13 +53,31 @@ fn sample(len: usize) -> Vec<u8> {
         .collect()
 }
 
+#[cfg(any(
+    feature = "codec-deflate",
+    feature = "codec-lz4",
+    feature = "codec-lzo",
+    feature = "codec-xz",
+    feature = "codec-zstd",
+    feature = "codec-zstd-zrip"
+))]
 fn is_too_small(e: &FoldError, capacity: usize) -> bool {
     matches!(e, FoldError::FileTooLarge { size, max }
         if *max == capacity as u64 && *size == capacity as u64 + 1)
 }
 
 /// Every way a buffer can relate to the data: exact, roomy, one short, empty.
+#[cfg(any(
+    feature = "codec-deflate",
+    feature = "codec-lz4",
+    feature = "codec-lzo",
+    feature = "codec-xz",
+    feature = "codec-zstd",
+    feature = "codec-zstd-zrip"
+))]
 fn check(codec: Codec, comp: &[u8], plain: &[u8]) {
+    use lamfold::decode;
+
     let by_vec = decode(codec, comp, plain.len()).unwrap();
     assert_eq!(by_vec, plain, "{codec:?}: decode baseline");
 

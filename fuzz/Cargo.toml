@@ -26,6 +26,12 @@ lamfold-iso = { path = "../crates/lamfold-iso" }
 lamfold-romfs = { path = "../crates/lamfold-romfs" }
 lamfold-squash = { path = "../crates/lamfold-squash" }
 lamfold-udf = { path = "../crates/lamfold-udf" }
+# The zstd differential target runs both pure-Rust decoders directly, with C zstd
+# (a host-only build) as the arbiter when they disagree.
+ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
+zrip = { version = "0.8.37", default-features = false, features = ["alloc"] }
+zstd = "0.13"
+sha2 = "0.11.3"
 
 [[bin]]
 name = "fuzz_erofs_walk"
@@ -96,5 +102,23 @@ doc = false
 [[bin]]
 name = "fuzz_verity_verify"
 path = "fuzz_targets/fuzz_verity_verify.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_zstd_differential"
+path = "fuzz_targets/fuzz_zstd_differential.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_decode_into"
+path = "fuzz_targets/fuzz_decode_into.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_dmverity"
+path = "fuzz_targets/fuzz_dmverity.rs"
 test = false
 doc = false

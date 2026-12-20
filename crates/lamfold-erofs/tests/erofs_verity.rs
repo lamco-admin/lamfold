@@ -4,6 +4,8 @@
 //! surfaced. This is the integrity differentiator (`the lamfold design spec` §7) exercised
 //! across the real L2↔L3 seam.
 
+#![cfg(feature = "verity")]
+
 use lamfold::{
     BlockCache, FoldError, FoldFrontend, HashAlgorithm, MerkleVerifier, SliceSource, SubstrateCtx,
     DEFAULT_BLOCK_LOG,
