@@ -110,14 +110,14 @@ impl<S: BlockSource> SquashFs<S> {
     }
 
     /// Where each data block starts: They follow `blocks_start` back to back.
-    fn block_offsets(blocks_start: u64, block_sizes: &[u32]) -> Vec<u64> {
+    fn block_offsets(blocks_start: u64, block_sizes: &[u32]) -> Result<Vec<u64>> {
         let mut at = blocks_start;
         block_sizes
             .iter()
             .map(|&bs| {
                 let here = at;
-                at += u64::from(bs & SIZE_MASK);
-                here
+                at = offset_in_image(at, u64::from(bs & SIZE_MASK))?;
+                Ok(here)
             })
             .collect()
     }
@@ -146,7 +146,10 @@ impl<S: BlockSource> SquashFs<S> {
                     kind: FileKind::Directory,
                     size: u64::from(le_u16(&b, 24)?),
                     body: Body::Dir {
-                        abs_block: self.directory_table_start + u64::from(le_u32(&b, 16)?),
+                        abs_block: offset_in_image(
+                            self.directory_table_start,
+                            u64::from(le_u32(&b, 16)?),
+                        )?,
                         offset: le_u16(&b, 26)?,
                         size: u32::from(le_u16(&b, 24)?),
                     },
@@ -159,7 +162,10 @@ impl<S: BlockSource> SquashFs<S> {
                     kind: FileKind::Directory,
                     size: u64::from(size),
                     body: Body::Dir {
-                        abs_block: self.directory_table_start + u64::from(le_u32(&b, 24)?),
+                        abs_block: offset_in_image(
+                            self.directory_table_start,
+                            u64::from(le_u32(&b, 24)?),
+                        )?,
                         offset: le_u16(&b, 34)?,
                         size,
                     },
@@ -180,7 +186,7 @@ impl<S: BlockSource> SquashFs<S> {
                     kind: FileKind::Regular,
                     size,
                     body: Body::File {
-                        block_offsets: Self::block_offsets(blocks_start, &block_sizes),
+                        block_offsets: Self::block_offsets(blocks_start, &block_sizes)?,
                         block_sizes,
                         frag_idx,
                         frag_off,
@@ -202,7 +208,7 @@ impl<S: BlockSource> SquashFs<S> {
                     kind: FileKind::Regular,
                     size,
                     body: Body::File {
-                        block_offsets: Self::block_offsets(blocks_start, &block_sizes),
+                        block_offsets: Self::block_offsets(blocks_start, &block_sizes)?,
                         block_sizes,
                         frag_idx,
                         frag_off,
@@ -448,7 +454,7 @@ impl<S: BlockSource> FoldFrontend<S> for SquashFs<S> {
         // Only the blocks the window touches are read and decoded, so a read
         // costs at most one block beyond its length, whatever the file's size.
         let bs = u64::from(self.block_size);
-        let end = core::cmp::min(inode.size, off + buf.len() as u64);
+        let end = core::cmp::min(inode.size, off.saturating_add(buf.len() as u64));
         let mut pos = off;
         while pos < end {
             let idx = (pos / bs) as usize;
