@@ -21,6 +21,20 @@ crate keeps its own changelog.
   needs arms for them. `cargo semver-checks` flags exactly this
   (`enum_marked_non_exhaustive`, for those three enums).
 
+### Added
+
+- `decode_into` and `decode_into_with_dict_limit` decode into a caller's
+  `&mut [u8]` and return the length written, for every `Codec`. Nothing is
+  allocated for the output, and the buffer needs no zeroing, so a frontend can
+  reuse one buffer across blocks. The buffer must be at least as long as the
+  decompressed data and no longer than `MAX_DECOMPRESSED_BLOCK_BYTES`. One that
+  is too short is `FoldError::FileTooLarge { size: len + 1, max: len }`, the
+  error `decode_stream` gives for output past its cap, never a panic or a
+  silently truncated block. (`decode` still stops quietly at `expected_len` for
+  zstd and xz.) `lz4_block_with_dict_into`, `microlzma_block_decode_into` and
+  `microlzma_block_decode_into_with_dict_limit` do the same for the two EROFS
+  entry points, filling a buffer of the exact size. All of this is additive.
+
 ### Fixed
 
 - The legacy `.lzma` reader in `decode_stream` bounds the dictionary a header

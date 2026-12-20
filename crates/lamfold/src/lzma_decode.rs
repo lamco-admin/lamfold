@@ -195,3 +195,59 @@ pub(crate) fn lzma_raw_block(
     }
     Ok(out)
 }
+
+/// [`xz_block`] into the caller's buffer. Unlike `xz_block` it doesn't stop
+/// quietly when the stream has more: One more byte of output, found by
+/// decoding on into a one-byte probe, is [`output_too_small`].
+pub(crate) fn xz_block_into(input: &[u8], out: &mut [u8], max_dict_bytes: usize) -> Result<usize> {
+    let mem_limit_kib = xz_mem_limit_kib(max_dict_bytes);
+    let mut dec = Decoder::Xz(Box::new(XzStream::new_mem_limit(false, mem_limit_kib)));
+    let capacity = out.len();
+    let mut probe = [0u8; 1];
+    let mut pos = 0;
+    let mut filled = 0;
+    loop {
+        let full = filled == capacity;
+        let dst = out.get_mut(filled..).filter(|room| !room.is_empty());
+        let step = match dst {
+            Some(room) => dec.process(input.get(pos..).unwrap_or_default(), room),
+            None => dec.process(input.get(pos..).unwrap_or_default(), &mut probe),
+        }
+        .map_err(|_| dec.failure(mem_limit_kib, FoldError::Decompress("xz read failed")))?;
+        pos += step.bytes_consumed;
+        if full && step.bytes_produced > 0 {
+            return Err(crate::codec::output_too_small(capacity));
+        }
+        filled += step.bytes_produced;
+        match step.status {
+            Status::StreamEnd => return Ok(filled),
+            Status::Ok if step.bytes_consumed > 0 || step.bytes_produced > 0 => {}
+            Status::Ok => return Ok(filled),
+        }
+    }
+}
+
+/// [`lzma_raw_block`] into the caller's buffer, which must be filled exactly.
+pub(crate) fn lzma_raw_block_into(
+    stream: &[u8],
+    props: u8,
+    window: u32,
+    out: &mut [u8],
+    max_dict_bytes: usize,
+) -> Result<()> {
+    check_dict(window, max_dict_bytes)?;
+    let mem_limit_kib = lzma_alone_mem_limit_kib(max_dict_bytes);
+    let dec = LzmaStream::new_with_props(out.len() as u64, props, window, None)
+        .map_err(|_| FoldError::Decompress("erofs microlzma: init"))?;
+    let filled = fill_exact(
+        Decoder::Lzma(Box::new(dec)),
+        mem_limit_kib,
+        stream,
+        out,
+        || FoldError::Decompress("erofs microlzma: read"),
+    )?;
+    if filled != out.len() {
+        return Err(FoldError::Decompress("erofs microlzma: short output"));
+    }
+    Ok(())
+}

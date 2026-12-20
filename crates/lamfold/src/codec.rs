@@ -68,6 +68,68 @@ pub fn decode_with_dict_limit(
     }
 }
 
+/// Decompress `input` into the caller's buffer and return how many bytes it
+/// wrote. Nothing is allocated for the output, and `out` needs no zeroing, so a
+/// frontend that decodes block after block reuses one buffer.
+///
+/// `out` must be at least as long as the decompressed data: A frontend passes a
+/// slice of the size its metadata recorded for the block, or its largest
+/// possible block. The data is written from `out[0]`, and `out[n..]` is left
+/// unspecified (a decoder may use it as scratch), so read only `out[..n]`.
+///
+/// A buffer that's too small is an error, never a panic and never a silently
+/// truncated block: The call returns [`FoldError::FileTooLarge`] with `max` set
+/// to `out.len()` and `size` set to `out.len() + 1`, the least the data needs
+/// (the true size isn't known without decoding on). This is the same error the
+/// stream decoders give when output passes their cap. `out.len()` is held to
+/// [`MAX_DECOMPRESSED_BLOCK_BYTES`](crate::MAX_DECOMPRESSED_BLOCK_BYTES) before
+/// any work, as `expected_len` is for [`decode`], so a longer slice is
+/// [`FoldError::FileTooLarge`] as well. Corrupt input is
+/// [`FoldError::Decompress`]. An xz stream may declare a dictionary of up to
+/// [`DEFAULT_MAX_LZMA_DICT_BYTES`]; [`decode_into_with_dict_limit`] changes that.
+///
+/// Where [`decode`] stops quietly at `expected_len` for zstd and xz, this
+/// returns the too-small error when the stream holds more, because the caller
+/// can't be told otherwise that the block was cut off.
+pub fn decode_into(codec: Codec, input: &[u8], out: &mut [u8]) -> Result<usize> {
+    decode_into_with_dict_limit(codec, input, out, DEFAULT_MAX_LZMA_DICT_BYTES)
+}
+
+/// [`decode_into`] with an explicit cap on the dictionary an xz stream may
+/// declare ([`Codec::Xz`] only), refused as [`FoldError::Decompress`] before the
+/// dictionary is allocated.
+pub fn decode_into_with_dict_limit(
+    codec: Codec,
+    input: &[u8],
+    out: &mut [u8],
+    max_dict_bytes: usize,
+) -> Result<usize> {
+    let _ = checked_block_len(out.len() as u64)?;
+    match codec {
+        Codec::Deflate => inflate_raw_into(input, out),
+        Codec::Zlib => inflate_zlib_into(input, out),
+        Codec::Lz4 => lz4_block_into(input, out),
+        Codec::Xz => xz_into(input, out, max_dict_bytes),
+        Codec::Zstd => zstd_into(input, out),
+        Codec::Lzo => lzo_into(input, out),
+    }
+}
+
+/// The error for output that doesn't fit the caller's buffer.
+#[cfg(any(
+    feature = "codec-deflate",
+    feature = "codec-lz4",
+    feature = "codec-zstd",
+    feature = "codec-xz",
+    feature = "codec-lzo"
+))]
+pub(crate) fn output_too_small(capacity: usize) -> FoldError {
+    FoldError::FileTooLarge {
+        size: capacity as u64 + 1,
+        max: capacity as u64,
+    }
+}
+
 /// LZ4 **block** decode with an external dictionary — the prior decompressed
 /// output that EROFS reaches into through its sliding window (`lz4_max_distance`,
 /// ≤ 64 KiB). Unlike [`decode`], the dictionary is the bytes logically preceding
@@ -90,6 +152,31 @@ pub fn lz4_block_with_dict(input: &[u8], expected_len: usize, dict: &[u8]) -> Re
 
 #[cfg(not(feature = "codec-lz4"))]
 pub fn lz4_block_with_dict(_: &[u8], _: usize, _: &[u8]) -> Result<Vec<u8>> {
+    Err(FoldError::Unsupported("codec-lz4 feature disabled"))
+}
+
+/// [`lz4_block_with_dict`] into the caller's buffer, whose length is the
+/// pcluster's exact decompressed size. Fills all of `out`: Output that's shorter
+/// is [`FoldError::Decompress`], and output that's longer is
+/// [`FoldError::FileTooLarge`] (see [`decode_into`]). `out.len()` is held to
+/// [`MAX_DECOMPRESSED_BLOCK_BYTES`](crate::MAX_DECOMPRESSED_BLOCK_BYTES).
+#[cfg(feature = "codec-lz4")]
+pub fn lz4_block_with_dict_into(input: &[u8], dict: &[u8], out: &mut [u8]) -> Result<()> {
+    let _ = checked_block_len(out.len() as u64)?;
+    let n = lz4_flex::block::decompress_into_with_dict(input, out, dict).map_err(|e| match e {
+        lz4_flex::block::DecompressError::OutputTooSmall { .. } => output_too_small(out.len()),
+        _ => FoldError::Decompress("erofs lz4 dict decompress failed"),
+    })?;
+    if n != out.len() {
+        return Err(FoldError::Decompress(
+            "erofs lz4 dict decompress: short output",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "codec-lz4"))]
+pub fn lz4_block_with_dict_into(_: &[u8], _: &[u8], _: &mut [u8]) -> Result<()> {
     Err(FoldError::Unsupported("codec-lz4 feature disabled"))
 }
 
@@ -144,6 +231,65 @@ pub fn microlzma_block_decode_with_dict_limit(
     stream.extend_from_slice(body);
     let window = core::cmp::max(dict_size, expected_len as u32);
     crate::lzma_decode::lzma_raw_block(&stream, props, window, expected_len, max_dict_bytes)
+}
+
+/// [`microlzma_block_decode`] into the caller's buffer, whose length is the
+/// pcluster's exact decompressed size (the stream has no end marker, so the
+/// length is what ends it). Fills all of `out`; a stream that runs short is
+/// [`FoldError::Decompress`]. `out.len()` is held to
+/// [`MAX_DECOMPRESSED_BLOCK_BYTES`](crate::MAX_DECOMPRESSED_BLOCK_BYTES).
+#[cfg(feature = "codec-xz")]
+pub fn microlzma_block_decode_into(
+    span: &[u8],
+    props: u8,
+    dict_size: u32,
+    out: &mut [u8],
+) -> Result<()> {
+    microlzma_block_decode_into_with_dict_limit(
+        span,
+        props,
+        dict_size,
+        out,
+        DEFAULT_MAX_LZMA_DICT_BYTES,
+    )
+}
+
+/// [`microlzma_block_decode_into`] with an explicit cap on the window, which is
+/// `max(dict_size, out.len())`.
+#[cfg(feature = "codec-xz")]
+pub fn microlzma_block_decode_into_with_dict_limit(
+    span: &[u8],
+    props: u8,
+    dict_size: u32,
+    out: &mut [u8],
+    max_dict_bytes: usize,
+) -> Result<()> {
+    let _ = checked_block_len(out.len() as u64)?;
+    let (_, body) = span
+        .split_first()
+        .ok_or(FoldError::Decompress("erofs microlzma: empty span"))?;
+    // The first byte is the discard slot; LZMA1 wants a 0x00 there.
+    let mut stream = Vec::with_capacity(span.len());
+    stream.push(0x00u8);
+    stream.extend_from_slice(body);
+    let window = core::cmp::max(dict_size, out.len() as u32);
+    crate::lzma_decode::lzma_raw_block_into(&stream, props, window, out, max_dict_bytes)
+}
+
+#[cfg(not(feature = "codec-xz"))]
+pub fn microlzma_block_decode_into(_: &[u8], _: u8, _: u32, _: &mut [u8]) -> Result<()> {
+    Err(FoldError::Unsupported("codec-xz feature disabled"))
+}
+
+#[cfg(not(feature = "codec-xz"))]
+pub fn microlzma_block_decode_into_with_dict_limit(
+    _: &[u8],
+    _: u8,
+    _: u32,
+    _: &mut [u8],
+    _: usize,
+) -> Result<()> {
+    Err(FoldError::Unsupported("codec-xz feature disabled"))
 }
 
 #[cfg(not(feature = "codec-xz"))]
@@ -243,6 +389,110 @@ fn lzo_decode(input: &[u8], expected_len: usize) -> Result<Vec<u8>> {
 
 #[cfg(not(feature = "codec-lzo"))]
 fn lzo_decode(_: &[u8], _: usize) -> Result<Vec<u8>> {
+    Err(FoldError::Unsupported("codec-lzo feature disabled"))
+}
+
+#[cfg(feature = "codec-deflate")]
+fn inflate_zlib_into(input: &[u8], out: &mut [u8]) -> Result<usize> {
+    inflate_into(input, out, true)
+}
+
+#[cfg(feature = "codec-deflate")]
+fn inflate_raw_into(input: &[u8], out: &mut [u8]) -> Result<usize> {
+    inflate_into(input, out, false)
+}
+
+#[cfg(feature = "codec-deflate")]
+fn inflate_into(input: &[u8], out: &mut [u8], zlib_header: bool) -> Result<usize> {
+    use miniz_oxide::inflate::TINFLStatus;
+    let capacity = out.len();
+    miniz_oxide::inflate::decompress_slice_iter_to_slice(
+        out,
+        core::iter::once(input),
+        zlib_header,
+        false,
+    )
+    .map_err(|status| match status {
+        TINFLStatus::HasMoreOutput => output_too_small(capacity),
+        _ if zlib_header => FoldError::Decompress("zlib inflate failed"),
+        _ => FoldError::Decompress("raw inflate failed"),
+    })
+}
+
+#[cfg(not(feature = "codec-deflate"))]
+fn inflate_zlib_into(_: &[u8], _: &mut [u8]) -> Result<usize> {
+    Err(FoldError::Unsupported("codec-deflate feature disabled"))
+}
+
+#[cfg(not(feature = "codec-deflate"))]
+fn inflate_raw_into(_: &[u8], _: &mut [u8]) -> Result<usize> {
+    Err(FoldError::Unsupported("codec-deflate feature disabled"))
+}
+
+#[cfg(feature = "codec-lz4")]
+fn lz4_block_into(input: &[u8], out: &mut [u8]) -> Result<usize> {
+    let capacity = out.len();
+    lz4_flex::block::decompress_into(input, out).map_err(|e| match e {
+        lz4_flex::block::DecompressError::OutputTooSmall { .. } => output_too_small(capacity),
+        _ => FoldError::Decompress("lz4 block decompress failed"),
+    })
+}
+
+#[cfg(not(feature = "codec-lz4"))]
+fn lz4_block_into(_: &[u8], _: &mut [u8]) -> Result<usize> {
+    Err(FoldError::Unsupported("codec-lz4 feature disabled"))
+}
+
+#[cfg(feature = "codec-zstd")]
+fn zstd_into(input: &[u8], out: &mut [u8]) -> Result<usize> {
+    use ruzstd::io::Read as _;
+    let mut dec = ruzstd::decoding::StreamingDecoder::new(input)
+        .map_err(|_| FoldError::Decompress("zstd frame init failed"))?;
+    let mut filled = 0;
+    while let Some(room) = out.get_mut(filled..).filter(|room| !room.is_empty()) {
+        let n = dec
+            .read(room)
+            .map_err(|_| FoldError::Decompress("zstd read failed"))?;
+        if n == 0 {
+            return Ok(filled);
+        }
+        filled += n;
+    }
+    // The buffer is full. One more byte from the frame means it was too small.
+    let mut probe = [0u8; 1];
+    match dec.read(&mut probe) {
+        Ok(0) => Ok(filled),
+        Ok(_) => Err(output_too_small(out.len())),
+        Err(_) => Err(FoldError::Decompress("zstd read failed")),
+    }
+}
+
+#[cfg(not(feature = "codec-zstd"))]
+fn zstd_into(_: &[u8], _: &mut [u8]) -> Result<usize> {
+    Err(FoldError::Unsupported("codec-zstd feature disabled"))
+}
+
+#[cfg(feature = "codec-xz")]
+fn xz_into(input: &[u8], out: &mut [u8], max_dict_bytes: usize) -> Result<usize> {
+    crate::lzma_decode::xz_block_into(input, out, max_dict_bytes)
+}
+
+#[cfg(not(feature = "codec-xz"))]
+fn xz_into(_: &[u8], _: &mut [u8], _: usize) -> Result<usize> {
+    Err(FoldError::Unsupported("codec-xz feature disabled"))
+}
+
+#[cfg(feature = "codec-lzo")]
+fn lzo_into(input: &[u8], out: &mut [u8]) -> Result<usize> {
+    let capacity = out.len();
+    lzokay::decompress::decompress(input, out).map_err(|e| match e {
+        lzokay::Error::OutputOverrun => output_too_small(capacity),
+        _ => FoldError::Decompress("lzo decompress failed"),
+    })
+}
+
+#[cfg(not(feature = "codec-lzo"))]
+fn lzo_into(_: &[u8], _: &mut [u8]) -> Result<usize> {
     Err(FoldError::Unsupported("codec-lzo feature disabled"))
 }
 
