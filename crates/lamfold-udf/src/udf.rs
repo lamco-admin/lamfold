@@ -438,8 +438,10 @@ fn decode_udf_name(fi: &[u8]) -> Result<String> {
         Some((8, rest)) => Ok(rest.iter().map(|&b| b as char).collect()),
         Some((16, rest)) => {
             let units = rest
-                .chunks_exact(2)
-                .map(|c| u16::from_be_bytes([c[0], c[1]]));
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&c| u16::from_be_bytes(c));
             let mut s = String::new();
             for ch in char::decode_utf16(units) {
                 s.push(ch.map_err(|_| FoldError::InvalidPath("udf: bad UTF-16 in name"))?);

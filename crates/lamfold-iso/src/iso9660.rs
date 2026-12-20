@@ -627,7 +627,7 @@ fn root_record(vd: &[u8]) -> Result<Inode> {
 /// Decode a Joliet (UCS-2 / UTF-16BE) file identifier, stripping the `;version`
 /// suffix from file names.
 fn decode_name_joliet(fi: &[u8], is_dir: bool) -> Result<String> {
-    let units = fi.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]]));
+    let units = fi.as_chunks::<2>().0.iter().map(|&c| u16::from_be_bytes(c));
     let mut s = String::new();
     for ch in char::decode_utf16(units) {
         s.push(ch.map_err(|_| FoldError::InvalidPath("iso: bad UTF-16 in joliet name"))?);
