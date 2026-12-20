@@ -21,8 +21,7 @@
 //! Frontends (`lamfold-iso`, `-udf`, `-squash`, `-erofs`, …) live in their own
 //! crates and depend on this one. See `the lamfold design spec`.
 //!
-//! Read-only by construction; `#![forbid(unsafe_code)]` in the substrate —
-//! `zerocopy` removes the transmute class, so the parse layer needs no `unsafe`.
+//! Read-only by construction; `#![forbid(unsafe_code)]` in the substrate.
 
 #![cfg_attr(not(any(test, feature = "std")), no_std)]
 #![forbid(unsafe_code)]

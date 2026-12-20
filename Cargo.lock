@@ -92,7 +92,6 @@ dependencies = [
  "miniz_oxide",
  "ruzstd",
  "sha2",
- "zerocopy",
 ]
 
 [[package]]

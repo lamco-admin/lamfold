@@ -39,9 +39,6 @@ lamfold = { path = "crates/lamfold", version = "0.1.5", default-features = false
 # (upstream decision 31, 2026-10-15), not an exact pin: An exact pin builds in
 # Debian only while the archive holds exactly that version, while a minimum
 # builds against whatever it holds. Cargo.lock records the versions we test.
-# zerocopy's floor is lzokay's own (^0.8.27), one above the archive's 0.8.26;
-# Debian carries a relax patch for it, as it does for lzokay.
-zerocopy = { version = ">=0.8.27, <0.9", default-features = false, features = ["derive"] }
 
 # --- L2 codec registry (all permissive no_std; members add `optional = true`) ---
 miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }

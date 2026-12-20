@@ -95,6 +95,10 @@ crate keeps its own changelog.
 - An xz block that chains more than one non-LZMA2 filter (for example two
   branch converters) is refused; lzma-rust2's sans-I/O decoder takes one
   filter before LZMA2, which covers what `xz` and `mksquashfs` write.
+- The unused `zerocopy` dependency is gone. No source file used it; it stays
+  in a build only beneath `lzokay`, which depends on it. The README, the crate
+  docs and `NOTICE` no longer say it does the parsing, `NOTICE` no longer lists
+  `heapless` (never a dependency), and it lists `sha2` and what sits under it.
 
 ## [0.1.5] - 2026-10-15
 

@@ -9,8 +9,12 @@ permissive no_std crates as dependencies (each retains its own license):
   ruzstd        MIT                         (zstd decode)
   lzma-rust2    Apache-2.0                  (xz/lzma decode)
   lzokay        MIT                         (lzo decode)
-  zerocopy      BSD-2-Clause OR Apache-2.0 OR MIT   (zero-copy bounded parse)
-  heapless      MIT OR Apache-2.0           (fixed-capacity containers)
+  sha2          MIT OR Apache-2.0           (SHA-256, the `verify` feature)
+
+and, beneath those, `adler2` (0BSD OR MIT OR Apache-2.0) under miniz_oxide,
+`zerocopy` (BSD-2-Clause OR Apache-2.0 OR MIT) under lzokay, and `cfg-if`,
+`cpufeatures`, `digest`, `block-buffer`, `crypto-common`, `hybrid-array`,
+`typenum` and `const-oid` under sha2, all permissive.
 
 No GPL/LGPL/AGPL/MPL/EUPL anywhere in the dependency tree (cargo-deny enforced).
 
