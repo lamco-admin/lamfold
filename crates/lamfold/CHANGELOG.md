@@ -21,19 +21,15 @@ crate keeps its own changelog.
   needs arms for them. `cargo semver-checks` flags exactly this
   (`enum_marked_non_exhaustive`, for those three enums).
 
-### Added
-
-- `decode_into` and `decode_into_with_dict_limit` decode into a caller's
-  `&mut [u8]` and return the length written, for every `Codec`. Nothing is
-  allocated for the output, and the buffer needs no zeroing, so a frontend can
-  reuse one buffer across blocks. The buffer must be at least as long as the
-  decompressed data and no longer than `MAX_DECOMPRESSED_BLOCK_BYTES`. One that
-  is too short is `FoldError::FileTooLarge { size: len + 1, max: len }`, the
-  error `decode_stream` gives for output past its cap, never a panic or a
-  silently truncated block. (`decode` still stops quietly at `expected_len` for
-  zstd and xz.) `lz4_block_with_dict_into`, `microlzma_block_decode_into` and
-  `microlzma_block_decode_into_with_dict_limit` do the same for the two EROFS
-  entry points, filling a buffer of the exact size. All of this is additive.
+- `verify` feature: `fsverity_digest_sha256` is replaced by
+  `fsverity_digest(data, algorithm, block_log, salt)`, and `MerkleVerifier::over`
+  takes the same `algorithm` after `data`. `algorithm` is the new
+  `#[non_exhaustive] HashAlgorithm { Sha256, Sha512 }`. The digest type is
+  `VerityDigest` (the bytes, `as_bytes()`, and the algorithm that made it) in
+  place of the `Sha256Digest` alias, which is removed, and
+  `MerkleVerifier::measurement` returns it. Pass `HashAlgorithm::Sha256` to get
+  the old behavior. `cargo semver-checks` reports the removed function, the
+  removed alias and the changed signature.
 
 ### Fixed
 
@@ -98,6 +94,29 @@ crate keeps its own changelog.
   `DEFAULT_MAX_LZMA_DICT_BYTES`.
 - `MIN_BLOCK_LOG`, `MAX_BLOCK_LOG` and `MAX_SALT_LEN`, the verity bounds.
 - `MerkleVerifier::file_len`.
+- fs-verity with SHA-512, through the same `fsverity_digest` and
+  `MerkleVerifier` as SHA-256, with no new dependency (`sha2` has both). The
+  digest is the hash of the fs-verity descriptor, which carries the algorithm's
+  id, and the salt pads to 128 bytes for SHA-512 where SHA-256 pads to 64. Every
+  digest was checked against `fsverity digest` (fsverity-utils 1.6) for both
+  algorithms at every block size from 1 KiB to 64 KiB, with no salt, a 13-byte
+  and a 32-byte salt, and files of 0 bytes, 1 byte, one block, one block plus
+  one, three blocks and a bit, a large file and a sparse one (294 digests).
+- `VerityDigest` compares in constant time (an in-house loop, no `subtle`
+  dependency), builds from bytes or hex (`VerityDigest::new`, `from_hex`), and
+  prints as lowercase hex (`{:x}`). `HashAlgorithm::digest_len`, `name` and
+  `from_name` are public.
+- `decode_into` and `decode_into_with_dict_limit` decode into a caller's
+  `&mut [u8]` and return the length written, for every `Codec`. Nothing is
+  allocated for the output, and the buffer needs no zeroing, so a frontend can
+  reuse one buffer across blocks. The buffer must be at least as long as the
+  decompressed data and no longer than `MAX_DECOMPRESSED_BLOCK_BYTES`. One that
+  is too short is `FoldError::FileTooLarge { size: len + 1, max: len }`, the
+  error `decode_stream` gives for output past its cap, never a panic or a
+  silently truncated block. (`decode` still stops quietly at `expected_len` for
+  zstd and xz.) `lz4_block_with_dict_into`, `microlzma_block_decode_into` and
+  `microlzma_block_decode_into_with_dict_limit` do the same for the two EROFS
+  entry points, filling a buffer of the exact size. All of this is additive.
 
 ### Changed
 

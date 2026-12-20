@@ -36,6 +36,8 @@ mod codec;
 mod dict_limit;
 mod error;
 mod frontend;
+#[cfg(feature = "verify")]
+mod hash_algorithm;
 #[cfg(feature = "codec-xz")]
 mod lzma_decode;
 mod path;
@@ -55,6 +57,8 @@ pub use codec::{
 pub use dict_limit::DEFAULT_MAX_LZMA_DICT_BYTES;
 pub use error::{FoldError, Result};
 pub use frontend::{DirEntry, FileKind, FoldFrontend, Metadata, NodeId, SubstrateCtx};
+#[cfg(feature = "verify")]
+pub use hash_algorithm::{HashAlgorithm, VerityDigest};
 pub use path::{metadata_path, read_dir_path, read_path, resolve, MAX_SYMLINKS};
 pub use read_cap::{
     checked_block_len, checked_full_read_len, MAX_BOOT_FILE_BYTES, MAX_DECOMPRESSED_BLOCK_BYTES,
@@ -64,6 +68,5 @@ pub use stream::{decode_stream, decode_stream_with_dict_limit, StreamCodec};
 pub use verify::{NoVerifier, Verifier};
 #[cfg(feature = "verify")]
 pub use verity::{
-    fsverity_digest_sha256, MerkleVerifier, Sha256Digest, DEFAULT_BLOCK_LOG, MAX_BLOCK_LOG,
-    MAX_SALT_LEN, MIN_BLOCK_LOG,
+    fsverity_digest, MerkleVerifier, DEFAULT_BLOCK_LOG, MAX_BLOCK_LOG, MAX_SALT_LEN, MIN_BLOCK_LOG,
 };
