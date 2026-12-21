@@ -20,9 +20,7 @@ use lamfold::{BlockCache, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 
 fn img() -> &'static [u8] {
-
     fixture!("comp.erofs")
-
 }
 #[cfg(feature = "lz4")]
 fn payload() -> &'static [u8] {
@@ -95,7 +93,11 @@ fn partial_reads_straddling_pclusters_match() {
         let mut got = vec![0u8; len];
         let n = fs.read_at(comp, off as u64, &mut got, &mut cx).unwrap();
         assert_eq!(n, len, "short read at off={off}");
-        assert_eq!(&got[..n], &payload()[off..off + len], "mismatch at off={off}");
+        assert_eq!(
+            &got[..n],
+            &payload()[off..off + len],
+            "mismatch at off={off}"
+        );
     }
 }
 

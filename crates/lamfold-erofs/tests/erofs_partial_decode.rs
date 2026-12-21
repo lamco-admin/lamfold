@@ -16,9 +16,7 @@ use lamfold::{BlockCache, FoldFrontend, NoVerifier, SubstrateCtx};
 use lamfold_erofs::Erofs;
 
 fn full_index() -> &'static [u8] {
-
     fixture!("comp.erofs")
-
 }
 fn full_payload() -> &'static [u8] {
     fixture!("comp.payload")

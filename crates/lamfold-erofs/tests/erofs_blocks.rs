@@ -80,11 +80,7 @@ fn blocks_of_16k_with_fragments() {
 #[cfg(feature = "lzma")]
 #[test]
 fn blocks_of_16k_with_all_fragments() {
-    check_every_file(
-        fixture!("blk16k_allfrag_lzma.erofs"),
-        SMALL,
-        14,
-    );
+    check_every_file(fixture!("blk16k_allfrag_lzma.erofs"), SMALL, 14);
 }
 
 #[cfg(feature = "deflate")]

@@ -15,6 +15,7 @@ seed() {
 # The erofs fixtures are stored as NAME.zst; unpack them into the corpus.
 mkdir -p "$here/corpus/fuzz_erofs_walk"
 for z in "$crates"/lamfold-erofs/tests/fixtures/*.zst; do
+    case $z in *.blob.zst) continue;; esac
     n=$(basename "$z" .zst)
     [ -e "$here/corpus/fuzz_erofs_walk/$n" ] || zstd -dc -q "$z" > "$here/corpus/fuzz_erofs_walk/$n"
 done

@@ -25,6 +25,10 @@ pub struct ReadPolicy {
     /// Most entries one directory listing may return. A listing beyond it fails
     /// with `FileTooLarge`.
     pub max_dir_entries: usize,
+    /// Most extra devices a volume's device table may list. A volume that lists
+    /// more is refused at open with `Unsupported`; `0` refuses every volume that
+    /// has a device table.
+    pub max_extra_devices: usize,
 }
 
 /// A compression algorithm EROFS can use for a file.
@@ -106,6 +110,11 @@ pub const DEFAULT_CACHE_BYTES: usize = 8 << 20;
 /// entries already cost tens of MiB of names.
 pub const DEFAULT_MAX_DIR_ENTRIES: usize = 1 << 20;
 
+/// Default for [`ReadPolicy::max_extra_devices`]: 256. mkfs writes one extra
+/// device (`--blobdev`); a table is 128 bytes a device and the format's id is 16
+/// bits, so the cap bounds what a hostile table makes the reader allocate.
+pub const DEFAULT_MAX_EXTRA_DEVICES: usize = 256;
+
 impl Default for ReadPolicy {
     fn default() -> Self {
         Self {
@@ -114,6 +123,7 @@ impl Default for ReadPolicy {
             cache_bytes: DEFAULT_CACHE_BYTES,
             max_decoded_bytes_per_call: u64::MAX,
             max_dir_entries: DEFAULT_MAX_DIR_ENTRIES,
+            max_extra_devices: DEFAULT_MAX_EXTRA_DEVICES,
         }
     }
 }
@@ -142,6 +152,13 @@ impl ReadPolicy {
     #[must_use]
     pub fn with_max_dir_entries(mut self, entries: usize) -> Self {
         self.max_dir_entries = entries;
+        self
+    }
+
+    /// Cap the extra devices a volume may list.
+    #[must_use]
+    pub fn with_max_extra_devices(mut self, devices: usize) -> Self {
+        self.max_extra_devices = devices;
         self
     }
 

@@ -14,9 +14,7 @@ use lamfold::{BlockCache, FoldFrontend, NoVerifier, SubstrateCtx};
 use lamfold_erofs::{Erofs, ReadPolicy};
 
 fn img() -> &'static [u8] {
-
     fixture!("comp.erofs")
-
 }
 fn payload() -> &'static [u8] {
     fixture!("comp.payload")

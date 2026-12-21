@@ -13,9 +13,7 @@ use lamfold::{
 use lamfold_erofs::Erofs;
 
 fn img() -> &'static [u8] {
-
     fixture!("erofs.img")
-
 }
 
 #[test]

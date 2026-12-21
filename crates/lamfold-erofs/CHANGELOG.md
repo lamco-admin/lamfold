@@ -8,6 +8,20 @@ All notable changes to lamfold-erofs are documented here. The format is based on
 
 ### Added
 
+- **Extra devices.** A volume with a device table (`mkfs.erofs --blobdev`) was
+  refused at open. It opens now, `Erofs::extra_device_count` and
+  `Erofs::extra_devices` (a `DeviceInfo` each: id, tag, declared blocks, start in
+  the unified address space, whether attached) say what it needs, and
+  `Erofs::attach_device` supplies each one as a source of the volume's type. Chunk
+  indexes pick a device by their masked id, and data addressed with id 0 is looked
+  up in the unified address space, as erofs-utils does (`erofs_map_dev`). A file
+  on a device that wasn't supplied fails with `Unsupported`, never as zeros; reads
+  past a device's declared blocks are `Corrupt`; `ReadPolicy::max_extra_devices`
+  (256 by default) bounds the table. Design and semantics in `docs/DEVICES.md`.
+  Verified against 34 `--blobdev` images from mkfs.erofs 1.8.6, 1.9.4 and the `dev`
+  branch, all identical to the source tree; the two-device and masked-id layouts
+  no mkfs writes are hand-built test images, labeled as such, and `fsck.erofs`
+  from `dev` reads the two-device one to the expected bytes.
 - **ztailpacking, fragments and the packed inode, interlaced plain pclusters.**
   These were refused (fragments at open, the other per file); they read now.
   Fedora's live images (`-E all-fragments,fragdedupe=inode`), OpenWrt's

@@ -11,9 +11,7 @@ use lamfold::{BlockCache, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 
 fn img() -> &'static [u8] {
-
     fixture!("composefs_small.erofs")
-
 }
 
 #[test]

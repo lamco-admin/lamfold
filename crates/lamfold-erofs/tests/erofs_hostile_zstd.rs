@@ -16,9 +16,7 @@ use lamfold::{BlockCache, FoldError, FoldFrontend, NoVerifier, SliceSource, Subs
 use lamfold_erofs::Erofs;
 
 fn img() -> &'static [u8] {
-
     fixture!("zstdshort3.erofs")
-
 }
 
 #[test]

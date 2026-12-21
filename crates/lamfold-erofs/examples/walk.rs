@@ -2,7 +2,10 @@
 //! `tests/fixtures/tree-manifest.py` prints for the source tree, so the two can
 //! be diffed. A node that fails to read prints as `ERR path: error`.
 //!
-//! `cargo run --release --example walk --features lz4,deflate,zstd,lzma -- IMAGE`
+//! `cargo run --release --example walk --features lz4,deflate,zstd,lzma -- [--device FILE]... IMAGE`
+//!
+//! Each `--device` is attached, in order, as extra device 1, 2, and so on. A
+//! volume that lists devices prints their table to stderr first.
 
 use lamfold::{
     BlockCache, DirEntry, FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx,
@@ -75,8 +78,19 @@ fn read_file(
 }
 
 fn main() {
-    let path = std::env::args().nth(1).expect("usage: walk IMAGE");
-    let image = std::fs::read(path).expect("read the image");
+    let mut devices = Vec::new();
+    let mut image_path = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        if a == "--device" {
+            let path = args.next().expect("--device needs a file");
+            devices.push(std::fs::read(path).expect("read the device"));
+        } else {
+            image_path = Some(a);
+        }
+    }
+    let image = std::fs::read(image_path.expect("usage: walk [--device FILE]... IMAGE"))
+        .expect("read the image");
     let mut cache = BlockCache::new(1 << 20);
     let nov = NoVerifier;
     let mut cx = SubstrateCtx {
@@ -90,6 +104,22 @@ fn main() {
             return;
         }
     };
+    for d in fs.extra_devices() {
+        eprintln!(
+            "device {} tag={:?} blocks={} unified_start_block={}",
+            d.device_id,
+            String::from_utf8_lossy(d.tag()),
+            d.blocks,
+            d.unified_start_block
+        );
+    }
+    for (i, dev) in devices.iter().enumerate() {
+        let id = u16::try_from(i + 1).expect("device id");
+        if let Err(e) = fs.attach_device(id, SliceSource::new(dev)) {
+            println!("ATTACH-ERR {id} {e:?}");
+            return;
+        }
+    }
     let mut out = Vec::new();
     let root = fs.root();
     walk(&mut fs, &mut cx, root, "", &mut out);

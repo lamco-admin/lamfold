@@ -14,9 +14,7 @@ use lamfold::{BlockCache, FileKind, FoldFrontend, NoVerifier, SliceSource, Subst
 use lamfold_erofs::Erofs;
 
 fn img() -> &'static [u8] {
-
     fixture!("erofs.img")
-
 }
 
 #[test]

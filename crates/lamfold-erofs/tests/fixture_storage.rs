@@ -9,7 +9,12 @@ fn no_raw_image_is_committed() {
     let raw: Vec<String> = fs::read_dir(dir)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|n| n.ends_with(".erofs") || n.ends_with(".img") || n.ends_with(".payload"))
+        .filter(|n| {
+            n.ends_with(".erofs")
+                || n.ends_with(".img")
+                || n.ends_with(".payload")
+                || n.ends_with(".blob")
+        })
         .collect();
     assert!(raw.is_empty(), "store these with pack-fixtures.sh: {raw:?}");
 }

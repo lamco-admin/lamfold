@@ -13,9 +13,7 @@ use lamfold::{BlockCache, FoldError, FoldFrontend, NoVerifier, SliceSource, Subs
 use lamfold_erofs::Erofs;
 
 fn img() -> &'static [u8] {
-
     fixture!("composefs_small.erofs")
-
 }
 
 fn with_volume(f: impl FnOnce(&mut Erofs<SliceSource<'static>>, &mut SubstrateCtx<'_>)) {

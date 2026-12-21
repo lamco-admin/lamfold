@@ -33,6 +33,12 @@ erofs-utils (https://git.kernel.org/pub/scm/linux/kernel/git/xiang/erofs-utils.g
             2- and 4-byte pack forms) follows lib/zmap.c, and the block size
             range lib/super.c, same version. The format caps (1 MiB encoded, 12 MiB decoded
             pclusters, 8 MiB LZMA dictionary) come from include/erofs_fs.h.
+            The extra-device handling (the device table, the device id mask,
+            the unified address space that maps a data address to a device) follows
+            erofs_init_devices in lib/super.c and erofs_map_dev in lib/data.c at
+            the dev branch commit 0538bc0 (2026-12-12), MIT option, written afresh
+            in Rust; include/erofs_fs.h at the same commit gives struct
+            erofs_deviceslot and the chunk index.
             Copyright (C) 2017-2021 HUAWEI, Inc. and Alibaba Cloud; MIT.
 
 composefs (https://github.com/containers/composefs), libcomposefs 1.0.8

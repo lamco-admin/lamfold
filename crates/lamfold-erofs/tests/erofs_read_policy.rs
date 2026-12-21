@@ -13,9 +13,7 @@ use lamfold::{
 use lamfold_erofs::{AlgorithmSet, CompressionAlgorithm, Erofs, ReadPolicy};
 
 fn lz4_img() -> &'static [u8] {
-
     fixture!("comp_lz4.erofs")
-
 }
 fn plain_img() -> &'static [u8] {
     fixture!("erofs.img")
@@ -47,7 +45,10 @@ fn the_defaults_accept_everything() {
 
 #[test]
 fn compressed_files_can_be_switched_off() {
-    let mut fs = mount(lz4_img(), ReadPolicy::default().with_allow_compressed(false));
+    let mut fs = mount(
+        lz4_img(),
+        ReadPolicy::default().with_allow_compressed(false),
+    );
     let r = read(&mut fs, "/payload.bin");
     assert!(
         matches!(r, Err(FoldError::Unsupported(m)) if m.contains("policy")),

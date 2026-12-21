@@ -5,7 +5,7 @@
 # this; craft-hostile.py output needs a manual run.
 set -euo pipefail
 cd "$(dirname "$0")"
-for f in *.erofs *.img *.payload; do
+for f in *.erofs *.img *.payload *.blob; do
   [ -e "$f" ] || continue
   zstd -19 -q -f --rm -T1 "$f" -o "$f.zst"
 done

@@ -19,6 +19,7 @@ use lamfold::{
 };
 
 use crate::crc32c;
+use crate::device::{self, DeviceInfo, ExtraDevice};
 use crate::extent_cache::ExtentCache;
 use crate::pcluster::{decode_extent, zeroed_buffer, DecodeContext};
 use crate::policy::{CompressionAlgorithm, ReadPolicy};
@@ -43,6 +44,7 @@ const SB_FEATURE_INCOMPAT: usize = 80;
 const SB_XATTR_PREFIX_COUNT: usize = 91;
 const SB_XATTR_PREFIX_START: usize = 92;
 const SB_EXTRA_DEVICES: usize = 86;
+const SB_DEVT_SLOTOFF: usize = 88;
 const SB_PACKED_NID: usize = 96;
 
 // `feature_incompat` bits. Three values carry two features each (0x2 is
@@ -61,6 +63,9 @@ const INCOMPAT_FRAGMENTS: u32 = 0x0020;
 /// bytes 84 and 85 are a bitmap of algorithms, each with a config after the
 /// superblock. Without it they are `lz4_max_distance`.
 const INCOMPAT_COMPR_CFGS: u32 = 0x0002;
+/// `DEVICE_TABLE`, which shares its bit with `COMPR_HEAD2`: The superblock's
+/// `extra_devices` and `devt_slotoff` mean something only when it is set.
+const INCOMPAT_DEVICE_TABLE: u32 = 0x0008;
 const INCOMPAT_48BIT: u32 = 0x0080;
 const INCOMPAT_METABOX: u32 = 0x0100;
 const INCOMPAT_KNOWN: u32 = 0x01ff;
@@ -151,6 +156,11 @@ pub struct Erofs<S: BlockSource> {
     /// The packed inode that holds file tails and, with `-E all-fragments`,
     /// whole small files; `None` when the volume has none.
     packed_nid: Option<u64>,
+    /// The device table, in device id order (id 1 is index 0), each with the
+    /// source the caller attached for it.
+    devices: Vec<ExtraDevice<S>>,
+    /// Applied to a chunk index's device id before it is used.
+    device_id_mask: u16,
 }
 
 /// Both operands come from the image (a block address and a file offset up to
@@ -231,6 +241,69 @@ impl<S: BlockSource> Erofs<S> {
         self.inodes.get(&nid).ok_or(FoldError::NotFound)
     }
 
+    /// Where data at `pa` is: `device_id` 0 is the unified address space, in
+    /// which the main device comes first and each extra device with a non-zero
+    /// start holds the range `[start, start + len)`; an id from a chunk index
+    /// names the extra device directly and `pa` is relative to it. Returns the
+    /// device (0 is the main one), the offset in it and the bytes it holds from
+    /// there. A device the caller never attached is `Unsupported`.
+    fn locate_data(&self, device_id: u16, pa: u64) -> Result<(usize, u64, u64)> {
+        let mut device = usize::from(device_id);
+        let mut off = pa;
+        if device == 0 {
+            let hit = self
+                .devices
+                .iter()
+                .enumerate()
+                .find(|(_, d)| d.start != 0 && pa >= d.start && pa - d.start < d.len);
+            if let Some((i, d)) = hit {
+                device = i + 1;
+                off = pa - d.start;
+            }
+        }
+        if device == 0 {
+            return Ok((0, off, self.src.len().saturating_sub(off)));
+        }
+        let dev = self.devices.get(device - 1).ok_or(FoldError::Corrupt(
+            "erofs: chunk names a device the table doesn't list",
+        ))?;
+        let src = dev.src.as_ref().ok_or(FoldError::Unsupported(
+            "erofs: data is on an extra device that wasn't supplied, see Erofs::extra_devices",
+        ))?;
+        // A device holds what its table entry says, whatever its source's length.
+        let held = if dev.len == 0 {
+            src.len()
+        } else {
+            core::cmp::min(dev.len, src.len())
+        };
+        Ok((device, off, held.saturating_sub(off)))
+    }
+
+    /// Fill `buf` from the data at `pa` of `device_id`, as [`Self::locate_data`] maps it.
+    fn read_data(&mut self, device_id: u16, pa: u64, buf: &mut [u8]) -> Result<()> {
+        let (device, off, room) = self.locate_data(device_id, pa)?;
+        self.read_located(device, off, room, buf)
+    }
+
+    fn read_located(&mut self, device: usize, off: u64, room: u64, buf: &mut [u8]) -> Result<()> {
+        if device == 0 {
+            return self.src.read_at(off, buf);
+        }
+        if buf.len() as u64 > room {
+            return Err(FoldError::Corrupt(
+                "erofs: read past the end of an extra device",
+            ));
+        }
+        let src = self
+            .devices
+            .get_mut(device - 1)
+            .and_then(|d| d.src.as_mut())
+            .ok_or(FoldError::Unsupported(
+                "erofs: data is on an extra device that wasn't supplied, see Erofs::extra_devices",
+            ))?;
+        src.read_at(off, buf)
+    }
+
     /// Read `buf.len()` bytes of an inode's data starting at logical `off`,
     /// resolving the FLAT_PLAIN / FLAT_INLINE split. Returns bytes read (clamped
     /// to the inode size). Does *not* verify — callers that surface file data
@@ -257,7 +330,7 @@ impl<S: BlockSource> Erofs<S> {
                     return Ok(total);
                 }
                 let base = u64::from(raw_blkaddr) * bs;
-                self.src.read_at(offset_on_disk(base, off)?, out)?;
+                self.read_data(0, offset_on_disk(base, off)?, out)?;
                 Ok(total)
             }
             FLAT_INLINE => {
@@ -265,7 +338,8 @@ impl<S: BlockSource> Erofs<S> {
                 let base = u64::from(raw_blkaddr) * bs;
                 let mut p = off;
                 while p < end {
-                    let (disk, seg_end) = if p < full_bytes {
+                    let in_blocks = p < full_bytes;
+                    let (disk, seg_end) = if in_blocks {
                         (offset_on_disk(base, p)?, core::cmp::min(end, full_bytes))
                     } else {
                         (offset_on_disk(inline_off, p - full_bytes)?, end)
@@ -273,7 +347,11 @@ impl<S: BlockSource> Erofs<S> {
                     let n = (seg_end - p) as usize;
                     let bo = (p - off) as usize;
                     let seg = buf.get_mut(bo..bo.saturating_add(n)).ok_or_else(short)?;
-                    self.src.read_at(disk, seg)?;
+                    if in_blocks {
+                        self.read_data(0, disk, seg)?;
+                    } else {
+                        self.src.read_at(disk, seg)?;
+                    }
                     p = seg_end;
                 }
                 Ok(total)
@@ -293,9 +371,10 @@ impl<S: BlockSource> Erofs<S> {
     /// (`mkfs.erofs -E force-chunk-indexes`, and chunks on a blob device). A chunk
     /// whose address is all ones is a hole and reads as zeros.
     ///
-    /// An 8-byte index carries a device id. A volume with no device table
-    /// (extra devices are refused at open) masks it to zero, as erofs-utils
-    /// does, so every chunk is on the one device.
+    /// An 8-byte index carries a device id, masked as erofs-utils does: A volume
+    /// with no device table masks it to zero, so every chunk is on the one device,
+    /// and one with a table uses it to pick the extra device the chunk is on. A
+    /// 4-byte entry has no id, so its address is in the unified address space.
     fn read_chunked(
         &mut self,
         raw_blkaddr: u32,
@@ -340,24 +419,25 @@ impl<S: BlockSource> Erofs<S> {
                 .checked_mul(unit)
                 .and_then(|x| x.checked_add(table))
                 .ok_or(FoldError::Corrupt("erofs: chunk table offset out of range"))?;
-            let hole = if unit == 8 {
+            let (device_id, hole) = if unit == 8 {
                 let mut e = [0u8; 8];
                 self.src.read_at(entry_pos, &mut e)?;
                 // Bytes 0..2 are the high half of a 48-bit address, which is
-                // refused above; 2..4 the device id, masked to zero.
+                // refused above; 2..4 the device id.
                 let blkaddr = u32::from_le_bytes([e[4], e[5], e[6], e[7]]);
-                (blkaddr != NULL_BLKADDR).then_some(blkaddr)
+                let id = u16::from_le_bytes([e[2], e[3]]) & self.device_id_mask;
+                (id, (blkaddr != NULL_BLKADDR).then_some(blkaddr))
             } else {
                 let mut e = [0u8; 4];
                 self.src.read_at(entry_pos, &mut e)?;
                 let blkaddr = u32::from_le_bytes(e);
-                (blkaddr != NULL_BLKADDR).then_some(blkaddr)
+                (0, (blkaddr != NULL_BLKADDR).then_some(blkaddr))
             };
             match hole {
                 None => seg.fill(0),
                 Some(blkaddr) => {
                     let disk = offset_on_disk(u64::from(blkaddr) * bs, within)?;
-                    self.src.read_at(disk, seg)?;
+                    self.read_data(device_id, disk, seg)?;
                 }
             }
             p = seg_end;
@@ -540,13 +620,14 @@ impl<S: BlockSource> Erofs<S> {
         // A pcluster's blocks may run past the end of a source that stops at the
         // last compressed byte; the stream is right-aligned or padded, so what
         // remains is what the decoder needs.
-        let avail = core::cmp::min(ext.plen, self.src.len().saturating_sub(ext.pa));
+        let (device, pa, room) = self.locate_data(0, ext.pa)?;
+        let avail = core::cmp::min(ext.plen, room);
         if avail == 0 {
             return Err(FoldError::Corrupt("erofs: pcluster span out of range"));
         }
         let mut span = core::mem::take(&mut self.scratch);
-        let read =
-            zeroed_buffer(&mut span, avail).and_then(|()| self.src.read_at(ext.pa, &mut span));
+        let read = zeroed_buffer(&mut span, avail)
+            .and_then(|()| self.read_located(device, pa, room, &mut span));
         let mut out = Vec::new();
         let decoded = read
             .and_then(|()| zeroed_buffer(&mut out, ext.llen))
@@ -665,7 +746,7 @@ impl<S: BlockSource> Erofs<S> {
             verify_superblock_checksum(&mut src, block_size, le_u32(&sb, SB_CHECKSUM)?)?;
         }
         let incompat = le_u32(&sb, SB_FEATURE_INCOMPAT)?;
-        refuse_unsupported_features(&sb, incompat)?;
+        refuse_unsupported_features(incompat)?;
         let root_nid = u64::from(le_u16(&sb, 14)?);
         let meta_off = u64::from(le_u32(&sb, 40)?) * block_size;
         let mut me = Erofs {
@@ -692,7 +773,31 @@ impl<S: BlockSource> Erofs<S> {
             compr_cfgs_off: SUPER_OFFSET
                 + SB_BASE_SIZE
                 + u64::from(sb[SB_EXTSLOTS]) * SB_EXTSLOT_SIZE,
+            devices: Vec::new(),
+            device_id_mask: 0,
         };
+        // The count counts only with the table bit; erofs-utils reads it that way.
+        let extra = if incompat & INCOMPAT_DEVICE_TABLE != 0 {
+            usize::from(le_u16(&sb, SB_EXTRA_DEVICES)?)
+        } else {
+            0
+        };
+        if extra > me.policy.max_extra_devices {
+            return Err(FoldError::Unsupported(
+                "erofs: more extra devices than the read policy allows",
+            ));
+        }
+        if extra != 0 {
+            let table_off = u64::from(le_u16(&sb, SB_DEVT_SLOTOFF)?) * device::SLOT_SIZE;
+            me.devices = device::read_device_table(
+                &mut me.src,
+                table_off,
+                extra,
+                incompat & INCOMPAT_48BIT != 0,
+                block_size,
+            )?;
+            me.device_id_mask = device::device_id_mask(extra);
+        }
         if incompat & INCOMPAT_COMPR_CFGS != 0 {
             me.parse_lzma_cfg()?;
         }
@@ -724,6 +829,50 @@ impl<S: BlockSource> Erofs<S> {
             inode.external = Some(found.clone());
         }
         Ok(found)
+    }
+
+    /// How many extra devices the volume's device table lists (0 for an ordinary
+    /// image). The main device, the one the volume was opened on, is not counted;
+    /// the extra ones have the device ids 1 to this number.
+    #[must_use]
+    pub fn extra_device_count(&self) -> usize {
+        self.devices.len()
+    }
+
+    /// The extra devices of the volume's device table: Each one's id, tag, size
+    /// and whether a source is attached. Attach what is missing with
+    /// [`Erofs::attach_device`]; until then a file whose data is on that device
+    /// fails to read with `Unsupported`.
+    pub fn extra_devices(&self) -> impl ExactSizeIterator<Item = DeviceInfo> + '_ {
+        self.devices.iter().enumerate().map(|(i, d)| DeviceInfo {
+            device_id: u16::try_from(i + 1).unwrap_or(u16::MAX),
+            tag_bytes: d.tag,
+            blocks: d.blocks,
+            unified_start_block: d.uniaddr,
+            attached: d.src.is_some(),
+        })
+    }
+
+    /// Give the volume the source of extra device `device_id` (1 to
+    /// [`Erofs::extra_device_count`]). The source must hold at least the blocks
+    /// the table declares for the device. Attaching again replaces the source.
+    ///
+    /// A chunk-based file whose chunks are on the device, or whose data address
+    /// falls in the device's range of the unified address space, reads from it.
+    /// Everything else (directories, inodes, inline tails, the index of a
+    /// compressed file) is on the main device.
+    pub fn attach_device(&mut self, device_id: u16, src: S) -> Result<()> {
+        let dev = usize::from(device_id)
+            .checked_sub(1)
+            .and_then(|i| self.devices.get_mut(i))
+            .ok_or(FoldError::NotFound)?;
+        if src.len() < dev.len {
+            return Err(FoldError::Corrupt(
+                "erofs: device source shorter than its table entry",
+            ));
+        }
+        dev.src = Some(src);
+        Ok(())
     }
 
     /// The limits this volume reads under.
@@ -933,7 +1082,7 @@ fn verify_superblock_checksum<S: BlockSource>(
 
 /// Refuse at open what this reader can't read correctly anywhere in the
 /// volume, rather than misreading files one by one.
-fn refuse_unsupported_features(sb: &[u8], incompat: u32) -> Result<()> {
+fn refuse_unsupported_features(incompat: u32) -> Result<()> {
     if incompat & !INCOMPAT_KNOWN != 0 {
         return Err(FoldError::Unsupported(
             "erofs: unknown incompatible feature",
@@ -945,9 +1094,6 @@ fn refuse_unsupported_features(sb: &[u8], incompat: u32) -> Result<()> {
     }
     if incompat & INCOMPAT_48BIT != 0 {
         return Err(FoldError::Unsupported("erofs: 48-bit layout not supported"));
-    }
-    if le_u16(sb, SB_EXTRA_DEVICES)? != 0 {
-        return Err(FoldError::Unsupported("erofs: extra devices not supported"));
     }
     Ok(())
 }

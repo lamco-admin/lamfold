@@ -35,7 +35,8 @@ metadata here, anchor trust in lamfold's native fs-verity Merkle. Spec:
 | Composefs images (`mkcomposefs`): Metadata, symlinks and files kept in the image read; a file whose data is in the object store (`overlay.metacopy`) is refused with `Unsupported`, and `Erofs::external_data` returns its `overlay.redirect` | Read, refused per file |
 | The shepherd: `MerkleVerifier` gates every data block read; tampered media fails with `VerifyFailed` | Done |
 | ztailpacking (`-E ztailpacking`, a file's last pcluster inline in its metadata), fragments and the packed inode (`-E fragments`, `all-fragments`, `fragdedupe`: file tails or whole small files in one hidden file, which may itself be compressed), plain pclusters stored interlaced, and deduplicated pclusters (`-E dedupe`) for every algorithm | Read (`--zD` compressed directories too) |
-| The 48-bit layout, metabox, extra devices, unknown incompat features | Refused at open with `Unsupported` |
+| The 48-bit layout, metabox, unknown incompat features | Refused at open with `Unsupported` |
+| Extra devices (`--blobdev`, the device table): 4- and 8-byte chunk indexes with device ids, the unified address space | Read; the caller supplies each device with `Erofs::attach_device` (see `docs/DEVICES.md`). A file whose device wasn't supplied fails with `Unsupported`, never as zeros |
 | 48-bit chunk indexes, encoded extents, Linux 7.2's hole pclusters (no released erofs-utils writes them yet) | Refused per file with `Unsupported` |
 
 Compressed files are read a pcluster at a time: A read decodes only the
