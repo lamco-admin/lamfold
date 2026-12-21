@@ -425,3 +425,40 @@ fn one_unreadable_child_does_not_fail_the_listing() {
     assert_eq!(read(&v.img, "/good").unwrap(), b"alpha");
     assert!(read(&v.img, "/bad").is_err());
 }
+
+// Cost of a lookup.
+
+/// A source that counts its reads.
+struct Counted<'a>(SliceSource<'a>, std::rc::Rc<std::cell::Cell<u32>>);
+
+impl lamfold::BlockSource for Counted<'_> {
+    fn len(&self) -> u64 {
+        self.0.len()
+    }
+
+    fn read_at(&mut self, off: u64, buf: &mut [u8]) -> Result<(), FoldError> {
+        self.1.set(self.1.get() + 1);
+        self.0.read_at(off, buf)
+    }
+}
+
+#[test]
+fn a_lookup_reads_only_the_entry_it_names() {
+    let mut v = Vol::new(2048);
+    let all: Vec<(Vec<u8>, u32)> = (0..20).map(|i| (latin(&format!("f{i}")), i + 2)).collect();
+    let entries: Vec<(&[u8], u32)> = all.iter().map(|(n, l)| (&n[..], *l)).collect();
+    v.dir(ROOT, &entries);
+    for (_, lbn) in &all {
+        v.file(*lbn, b"x");
+    }
+    let nov = NoVerifier;
+    let mut cx = SubstrateCtx { verifier: &nov };
+    let reads = std::rc::Rc::new(std::cell::Cell::new(0));
+    let src = Counted(SliceSource::new(&v.img), reads.clone());
+    let mut fs = Udf::open(src, &mut cx).unwrap();
+    reads.set(0);
+    assert!(fs.lookup(fs.root(), "f19", &mut cx).unwrap().is_some());
+    // The directory's File Entry and the match's.
+    assert_eq!(reads.get(), 2);
+    assert!(fs.lookup(fs.root(), "none", &mut cx).unwrap().is_none());
+}

@@ -13,6 +13,11 @@ All notable changes to lamfold-udf are documented here. The format is based on
 - The backup anchors, at 256 sectors before the last one and in the last one,
   are tried when sector 256 has none.
 
+### Changed
+
+- A lookup compares names from the directory's data and reads only the File
+  Entry that matches, where it read every sibling's.
+
 ### Fixed
 
 - Allocation-extent continuation is followed. A directory of a few thousand

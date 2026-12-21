@@ -338,6 +338,19 @@ impl<S: BlockSource> Udf<S> {
         Ok(None)
     }
 
+    /// A directory's names and the File Entry block each one points at, from
+    /// the directory's own data.
+    fn entries(&mut self, dir: NodeId) -> Result<Vec<(String, u32)>> {
+        let data = self.data(dir)?;
+        let node = self.node(dir)?;
+        if node.kind != FileKind::Directory {
+            return Err(FoldError::NotDirectory);
+        }
+        let bytes = self.read_directory(node.size, &data)?;
+        let blocks = BlockMap::new(node.lbn, &data, self.block_size)?;
+        parse_fids(&bytes, MAX_DIR_ENTRIES, |p| blocks.block_of(p))
+    }
+
     /// Byte offset in the source of partition block `lbn`.
     fn extent_offset(&self, lbn: u32) -> Result<u64> {
         let block = address_in_partition(self.partition_start, lbn)?;
@@ -476,27 +489,21 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
         &mut self,
         dir: NodeId,
         name: &str,
-        cx: &mut SubstrateCtx<'_>,
+        _cx: &mut SubstrateCtx<'_>,
     ) -> Result<Option<NodeId>> {
-        let Some(found) = self.read_dir(dir, cx)?.into_iter().find(|e| e.name == name) else {
+        let Some((_, lbn)) = self.entries(dir)?.into_iter().find(|e| e.0 == name) else {
             return Ok(None);
         };
-        if found.kind == FileKind::Other {
+        let node = self.child(lbn)?;
+        if self.node(node)?.kind == FileKind::Other {
             // Reports why, if this is an entry that couldn't be read.
-            self.data(found.node)?;
+            self.data(node)?;
         }
-        Ok(Some(found.node))
+        Ok(Some(node))
     }
 
     fn read_dir(&mut self, dir: NodeId, _cx: &mut SubstrateCtx<'_>) -> Result<Vec<DirEntry>> {
-        let data = self.data(dir)?;
-        let node = self.node(dir)?;
-        if node.kind != FileKind::Directory {
-            return Err(FoldError::NotDirectory);
-        }
-        let bytes = self.read_directory(node.size, &data)?;
-        let blocks = BlockMap::new(node.lbn, &data, self.block_size)?;
-        let fids = parse_fids(&bytes, MAX_DIR_ENTRIES, |p| blocks.block_of(p))?;
+        let fids = self.entries(dir)?;
         let mut out = Vec::new();
         reserve(&mut out, fids.len())?;
         for (name, child_lbn) in fids {
