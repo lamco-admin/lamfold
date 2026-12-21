@@ -10,7 +10,7 @@
 
 Reads over a `lamfold::BlockSource` and implements `lamfold::FoldFrontend`. romfs
 is the minimal uncompressed read-only filesystem for tiny embedded and
-early-boot images. Spec: `the lamfold design spec` §4.
+early-boot images.
 
 - **Website:** [LamBoot](https://lamco.ai/products/lamboot/), the bootloader lamfold is written for
 - **Documentation:** [docs.rs/lamfold-romfs](https://docs.rs/lamfold-romfs) and the [LamBoot docs](https://lamco.ai/products/lamboot/docs/)
@@ -22,7 +22,8 @@ early-boot images. Spec: `the lamfold design spec` §4.
 | Layer | State |
 | ----- | ----- |
 | Header (`-rom1fs-`, big-endian size, volume name) and 16-byte aligned file headers | Read |
-| Directory chains, regular files, symlinks via `read_link` | Read |
+| Directory chains, regular files, symlinks via `read_link` | Read; a looping chain, a directory over 1,048,576 headers and a target over 4096 bytes are refused |
+| Executable flag, as permission bits in `mode` (0644, or 0755 when executable; 0777 for a symlink) | Read |
 | **Hard links** (type 0, whose `info` names the target's header) | Read as the target (0.1.1) |
 
 Verified against real `genromfs` images. Builds `no_std`;
