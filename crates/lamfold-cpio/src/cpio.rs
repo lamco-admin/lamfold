@@ -52,6 +52,11 @@ const MAX_ENTRIES: usize = 1 << 18;
 const MAX_RECORDS: usize = 1 << 19;
 /// The bytes of every node's name together.
 const MAX_NAME_BYTES: usize = 32 << 20;
+/// Path components looked up in all, counting those of a link's target. A name
+/// can lead through 40 links of 4,000 bytes each, and archives of such names
+/// compress very well, so without a limit a few hundred kilobytes cost seconds.
+/// Real archives use a few per record.
+const MAX_PATH_STEPS: usize = 1 << 22;
 
 /// What an `open` has left of [`MAX_ENTRIES`], [`MAX_RECORDS`] and
 /// [`MAX_NAME_BYTES`].
@@ -59,6 +64,7 @@ struct TreeLimits {
     entries: usize,
     records: usize,
     name_bytes: usize,
+    path_steps: usize,
 }
 
 impl TreeLimits {
@@ -67,7 +73,16 @@ impl TreeLimits {
             entries: MAX_ENTRIES,
             records: MAX_RECORDS,
             name_bytes: MAX_NAME_BYTES,
+            path_steps: MAX_PATH_STEPS,
         }
+    }
+
+    fn take_path_step(&mut self) -> Result<()> {
+        self.path_steps = self
+            .path_steps
+            .checked_sub(1)
+            .ok_or(FoldError::Unsupported("cpio_path_work_exceeded"))?;
+        Ok(())
     }
 
     fn take_record(&mut self) -> Result<()> {
@@ -239,6 +254,7 @@ fn insert(
     let mut parents: Vec<usize> = Vec::new();
     let mut links = 0u32;
     while let Some((comp, named)) = pending.pop() {
+        limits.take_path_step()?;
         // A link is followed only with more of the name to come, so this is the
         // name's last component.
         let last = pending.is_empty();

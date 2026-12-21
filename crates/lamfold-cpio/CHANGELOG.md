@@ -8,6 +8,11 @@ All notable changes to lamfold-cpio are documented here. The format is based on
 
 ### Fixed
 
+- `open` bounds the path lookups it does to 4,194,304 components in all,
+  counting those of a link's target, and returns
+  `Unsupported("cpio_path_work_exceeded")` past that. A name can lead through 40
+  links of 4,000 bytes each, and such archives compress well: 4,000 records
+  (640 KB) took 2.8 s. Real archives use a few lookups per record.
 - A NUL inside a newc record's name ends the name, as the kernel reads it as a C
   string. The bytes after it stayed in the name.
 - Input that isn't an archive is refused as `Corrupt("cpio_not_an_archive")`.

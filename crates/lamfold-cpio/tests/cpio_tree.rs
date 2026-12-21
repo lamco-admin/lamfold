@@ -340,3 +340,18 @@ fn a_trailer_name_ends_at_a_nul_too() {
     let mut fs = open(&image).unwrap();
     assert_eq!(names(&mut fs, "/"), ["a"]);
 }
+
+/// Each of these names walks 2,040 components of a directory that exists, so
+/// they create nothing and a limit on nodes never sees them. The work is bounded
+/// instead: Published 0.1.2 took seconds for 640 KB of names that lead through
+/// links, which compress well.
+#[test]
+fn names_that_walk_an_existing_tree_have_a_work_limit() {
+    let walk = "x/".repeat(2040);
+    let mut records = vec![entry(&format!("{walk}end"), FILE, "")];
+    records.extend((0..3_000).map(|i| entry(&format!("{walk}f{i:04}"), FILE, "")));
+    match refusal(&archive(&records)) {
+        FoldError::Unsupported("cpio_path_work_exceeded") => {}
+        other => panic!("{other:?}"),
+    }
+}
