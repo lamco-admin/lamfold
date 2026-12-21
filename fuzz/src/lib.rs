@@ -59,7 +59,11 @@ pub fn mount_and_walk<'a, F: FoldFrontend<SliceSource<'a>>>(image: &'a [u8]) {
         };
         let _ = fs.read_link(node, &mut cx);
 
-        let mut buf = vec![0u8; usize::try_from(metadata.size).map_or(MAX_READ_BYTES, |n| n.min(MAX_READ_BYTES))];
+        let mut buf = vec![
+            0u8;
+            usize::try_from(metadata.size)
+                .map_or(MAX_READ_BYTES, |n| n.min(MAX_READ_BYTES))
+        ];
         let _ = fs.read_at(node, 0, &mut buf, &mut cx);
         let _ = fs.read_at(node, metadata.size / 2, &mut buf, &mut cx);
         let _ = fs.read_at(node, metadata.size.saturating_sub(1), &mut buf, &mut cx);
@@ -120,8 +124,7 @@ pub fn erofs_read_results(
         cache: &mut cache,
         verifier: &verifier,
     };
-    let Ok(mut fs) = lamfold_erofs::Erofs::open_with_policy(SliceSource::new(image), policy)
-    else {
+    let Ok(mut fs) = lamfold_erofs::Erofs::open_with_policy(SliceSource::new(image), policy) else {
         return Vec::new();
     };
 
@@ -157,7 +160,11 @@ pub fn erofs_read_results(
             let mut buf = vec![0u8; usize::from(op.len)];
             match fs.read_at(node, offset, &mut buf, &mut cx) {
                 Ok(n) => {
-                    assert!(n <= buf.len(), "read_at returned {n} for a {} byte buffer", buf.len());
+                    assert!(
+                        n <= buf.len(),
+                        "read_at returned {n} for a {} byte buffer",
+                        buf.len()
+                    );
                     buf.truncate(n);
                     (node, offset, Some(buf))
                 }
@@ -165,4 +172,137 @@ pub fn erofs_read_results(
             }
         })
         .collect()
+}
+
+/// A source for the erofs offset and device target: the fuzz input's bytes, or a
+/// deterministic pattern of a given length standing in for an extra device, so a
+/// volume that names a 100 GiB device costs nothing.
+pub enum FuzzSource<'a> {
+    Bytes(&'a [u8]),
+    Pattern(u64),
+}
+
+impl lamfold::BlockSource for FuzzSource<'_> {
+    fn len(&self) -> u64 {
+        match self {
+            Self::Bytes(b) => b.len() as u64,
+            Self::Pattern(n) => *n,
+        }
+    }
+
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> lamfold::Result<()> {
+        let end = offset
+            .checked_add(buf.len() as u64)
+            .filter(|&e| e <= self.len())
+            .ok_or(lamfold::FoldError::Io("read past the end"))?;
+        let _ = end;
+        match self {
+            Self::Bytes(b) => {
+                let at = usize::try_from(offset).map_err(|_| lamfold::FoldError::Io("offset"))?;
+                buf.copy_from_slice(&b[at..at + buf.len()]);
+            }
+            Self::Pattern(_) => {
+                for (i, byte) in buf.iter_mut().enumerate() {
+                    *byte = (offset.wrapping_add(i as u64) as u8).wrapping_mul(31) ^ 0x5a;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Mount `image` found `offset` bytes into `source`, attach a pattern device for
+/// every extra device the volume lists (up to 64 MiB each, others stay missing),
+/// and run the read operations against it.
+fn erofs_results_at(source: &[u8], offset: u64, ops: &[u8]) -> Option<Vec<ReadResult>> {
+    let mut cache = BlockCache::new(0);
+    let verifier = NoVerifier;
+    let mut cx = SubstrateCtx {
+        cache: &mut cache,
+        verifier: &verifier,
+    };
+    let mut fs = lamfold_erofs::Erofs::open_at(
+        FuzzSource::Bytes(source),
+        offset,
+        lamfold_erofs::ReadPolicy::default(),
+    )
+    .ok()?;
+    let devices: Vec<_> = fs.extra_devices().collect();
+    for d in devices {
+        let bs = 1u64
+            << source
+                .get(usize::try_from(offset).ok()? + 1024 + 12)
+                .copied()
+                .unwrap_or(12)
+                .min(16);
+        let len = d.blocks.saturating_mul(bs);
+        if len <= 64 << 20 {
+            let _ = fs.attach_device(
+                d.device_id,
+                lamfold_erofs::OffsetSource::new(FuzzSource::Pattern(len), 0).ok()?,
+            );
+        }
+    }
+    let mut files = Vec::new();
+    let mut queue = VecDeque::from([fs.root()]);
+    let mut seen = HashSet::new();
+    while let Some(node) = queue.pop_front() {
+        if seen.len() >= MAX_NODES || files.len() >= 32 || !seen.insert(node) {
+            continue;
+        }
+        if let Ok(entries) = fs.read_dir(node, &mut cx) {
+            queue.extend(entries.into_iter().take(64).map(|e| e.node));
+        }
+        if let Ok(md) = fs.metadata(node, &mut cx) {
+            if md.kind == FileKind::Regular {
+                files.push((node, md.size));
+            }
+        }
+    }
+    if files.is_empty() {
+        return Some(Vec::new());
+    }
+    Some(
+        read_ops(ops)
+            .into_iter()
+            .map(|op| {
+                let (node, size) = files[usize::from(op.pick) % files.len()];
+                let offset = if op.raw_offset {
+                    op.offset
+                } else {
+                    op.offset % size.saturating_add(1)
+                };
+                let mut buf = vec![0u8; usize::from(op.len)];
+                match fs.read_at(node, offset, &mut buf, &mut cx) {
+                    Ok(n) => {
+                        assert!(
+                            n <= buf.len(),
+                            "read_at returned {n} for a {} byte buffer",
+                            buf.len()
+                        );
+                        buf.truncate(n);
+                        (node, offset, Some(buf))
+                    }
+                    Err(_) => (node, offset, None),
+                }
+            })
+            .collect(),
+    )
+}
+
+/// An image mounted in place and again `offset` bytes into a larger source must
+/// read identically: Everything is relative to the image. Extra devices are
+/// attached as patterns. Panics if the two differ.
+pub fn erofs_offset_invariance(image: &[u8], offset: usize, ops: &[u8]) {
+    let mut embedded = vec![0xA5u8; offset];
+    embedded.extend_from_slice(image);
+    embedded.extend_from_slice(&[0x5A; 64]);
+    let here = erofs_results_at(image, 0, ops);
+    let there = erofs_results_at(&embedded, offset as u64, ops);
+    assert_eq!(
+        here.is_some(),
+        there.is_some(),
+        "open differs at offset {offset}"
+    );
+    assert_eq!(here, there, "reads differ at offset {offset}");
 }

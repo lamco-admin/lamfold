@@ -155,6 +155,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "fuzz_erofs_offset"
+path = "fuzz_targets/fuzz_erofs_offset.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "fuzz_erofs_policy"
 path = "fuzz_targets/fuzz_erofs_policy.rs"
 test = false

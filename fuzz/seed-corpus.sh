@@ -93,7 +93,7 @@ PY
 python3 - "$crates/lamfold-erofs/tests/fixtures" "$here/corpus" <<'PY'
 import glob, os, struct, subprocess, sys
 fx, out = sys.argv[1:3]
-for t in ("fuzz_erofs_read", "fuzz_erofs_compressed", "fuzz_erofs_policy"):
+for t in ("fuzz_erofs_read", "fuzz_erofs_compressed", "fuzz_erofs_policy", "fuzz_erofs_offset"):
     os.makedirs(os.path.join(out, t), exist_ok=True)
 
 
@@ -111,4 +111,6 @@ for path in sorted(glob.glob(fx + "/*.erofs.zst")) + [fx + "/erofs.img.zst"]:
     for t in ("fuzz_erofs_read", "fuzz_erofs_compressed"):
         open(os.path.join(out, t, name), "wb").write(body)
     open(os.path.join(out, "fuzz_erofs_policy", name), "wb").write(bytes([0x1F]) + bytes([0, 16, 255, 255, 255, 255]) + body)
+    for at in (0, 512, 4097):
+        open(os.path.join(out, "fuzz_erofs_offset", "%d-%s" % (at, name)), "wb").write(struct.pack("<H", at) + body)
 PY
