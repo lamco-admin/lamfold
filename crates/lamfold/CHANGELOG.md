@@ -35,6 +35,9 @@ crate keeps its own changelog.
 
 ### Fixed
 
+- The README lists a second kind of damaged zstd frame that ruzstd decodes and
+  no check above it can refuse: A run-length literals section with one sequence,
+  in a frame with neither a checksum nor a content size.
 - The MicroLZMA decoders refuse a `props` that isn't the inverse of the span's
   first byte, where that byte was ignored. Decoding with other properties than
   the stream's can succeed with wrong bytes. A caller that passed a fixed

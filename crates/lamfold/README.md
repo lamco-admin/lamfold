@@ -105,19 +105,28 @@ doesn't hash twice with it. The UEFI release build grows by 2 KiB (x86_64) and
 1.5 KiB (aarch64) with ruzstd, and by 0.5 KiB and 1 KiB with zrip.
 
 **What the checks can't catch.** Anything only the decoder can see stays the
-decoder's to refuse, and ruzstd is more lenient than C zstd there. The one class
-found, in about 200,000 bit flips in 42 frames, is a Huffman-coded literals stream whose last
-bits aren't used the way C zstd requires: ruzstd decodes it, to bytes that can
-differ from the original, and C zstd refuses it ("Data corruption detected").
-A frame that carries a checksum catches it anyway (the checksum covers the
-output); a frame with no checksum doesn't, unless the flipped bits also change
-the size. In the sample, lamfold accepted 3 of about 200,000 flips, all in one frame
-with no checksum. Whether ruzstd accepts more of this kind (a bad offset, a bad
-FSE table) in frames with no checksum is for the fuzz target
-`fuzz_zstd_frame_checks` to find, and any it finds are listed here. **Write the
-frames with the content checksum on** if the data has to be trusted: the `zstd`
-tool does by default, and libzstd's one-shot call does not.
-With `codec-zstd-zrip` the decoder refuses that class too.
+decoder's to refuse, and ruzstd is more lenient than C zstd there. Two classes
+have been found, in both of which ruzstd decodes a damaged frame and C zstd
+refuses it ("Data corruption detected"):
+
+- A Huffman-coded literals stream whose last bits aren't used the way C zstd
+  requires. In about 200,000 bit flips in 42 frames made by `zstd`, lamfold
+  accepted 3, all in one frame with no checksum, and the bytes can differ from
+  the original.
+- A block with a run-length literals section and one sequence coded with the
+  predefined tables. A second run of random damage against libzstd 1.5.7 found
+  5 such frames, with neither a checksum nor a content size: One decodes to
+  300,012 bytes where the original held 300,000.
+  `tests/zstd_frame_checks.rs` pins the five as accepted, so a change in the
+  decoder shows up.
+
+A checksum catches both (it covers the output). A content size catches damage
+that changes the length, which the second class does. A frame with neither has
+nothing to be held against. Whether ruzstd accepts other kinds (a bad offset, a
+bad FSE table) is for the fuzz target `fuzz_zstd_frame_checks` to find, and any
+it finds are listed here. **Write the frames with the content checksum on** if
+the data has to be trusted: The `zstd` tool does by default, and libzstd's
+one-shot call does not. With `codec-zstd-zrip` the decoder refuses both classes.
 
 What is deliberately accepted that C zstd's command line refuses: bytes after the
 last frame. A filesystem pads a compressed block to its own boundary, so
