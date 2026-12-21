@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 
 use crate::error::Result;
 
-pub(crate) use imp::{block_into, block_to_vec, frame_into_vec};
+pub(crate) use imp::{block_into, block_to_vec, frame_into_vec, frame_len, DECODE_SLACK};
 
 // With both features on, zrip decodes and ruzstd is built but unused.
 #[cfg(all(feature = "codec-zstd", feature = "codec-zstd-zrip"))]
@@ -27,6 +27,9 @@ mod imp {
     use crate::error::FoldError;
     use crate::stream::{push_capped, CHUNK};
     use crate::zstd_frame::{first_frame, scan_frame, Verification};
+
+    /// Room past a stream's size that the decoder asks of its output.
+    pub(crate) const DECODE_SLACK: usize = 0;
 
     /// Decode the first frame of `input` into a fresh buffer of at most
     /// `expected_len` bytes. A frame that produces more is an error.
@@ -81,8 +84,25 @@ mod imp {
         }
     }
 
+    /// The decoded size of the frame `bytes`, found by decoding it and keeping
+    /// none of it. `None` for a frame that doesn't decode or passes `limit`.
+    pub(crate) fn frame_len(bytes: &[u8], limit: usize) -> Option<usize> {
+        let mut dec = ruzstd::decoding::StreamingDecoder::new(bytes).ok()?;
+        let mut chunk = alloc::vec![0u8; CHUNK];
+        let mut len = 0usize;
+        while len <= limit {
+            match dec.read(&mut chunk).ok()? {
+                0 => return Some(len),
+                n => len = len.checked_add(n)?,
+            }
+        }
+        None
+    }
+
     /// Decode the first frame at the start of `input`, appending to `out` without
     /// letting it pass `max_out`. Returns how many input bytes the frame took.
+    /// After an error `out` holds bytes that haven't passed the frame's checks,
+    /// so the caller drops it.
     pub(crate) fn frame_into_vec(input: &[u8], out: &mut Vec<u8>, max_out: usize) -> Result<usize> {
         let (frame, bytes) = scan_frame(input)?;
         let room = max_out.saturating_sub(out.len());
@@ -98,7 +118,6 @@ mod imp {
         let mut dec = ruzstd::decoding::StreamingDecoder::new(bytes)
             .map_err(|_| FoldError::Decompress("zstd frame init failed"))?;
         let mut check = Verification::new(&frame, true);
-        let mut decoded = Vec::new();
         let mut chunk = alloc::vec![0u8; CHUNK];
         loop {
             let n = dec
@@ -109,10 +128,9 @@ mod imp {
             }
             let piece = chunk.get(..n).unwrap_or_default();
             check.feed(piece);
-            push_capped(&mut decoded, piece, room)?;
+            push_capped(out, piece, max_out)?;
         }
         check.finish()?;
-        push_capped(out, &decoded, max_out)?;
         Ok(bytes.len())
     }
 }
@@ -125,6 +143,10 @@ mod imp {
     use crate::codec::output_too_small;
     use crate::error::FoldError;
     use crate::zstd_frame::{first_frame, scan_frame, Verification};
+
+    /// Room past a stream's size that the decoder asks of its output: Before
+    /// each block it reserves a whole block and a 64-byte copy overrun.
+    pub(crate) const DECODE_SLACK: usize = 128 * 1024 + 64;
 
     /// Decode the first frame of `input` into `out`; a frame that doesn't fit is
     /// [`FoldError::FileTooLarge`]. Returns the bytes written. No allocation.
@@ -158,6 +180,12 @@ mod imp {
         let n = block_into(input, &mut out)?;
         out.truncate(n);
         Ok(out)
+    }
+
+    /// zrip decodes a frame only into the buffer that keeps it, so a frame
+    /// whose headers don't give its size isn't sized ahead.
+    pub(crate) fn frame_len(_: &[u8], _: usize) -> Option<usize> {
+        None
     }
 
     /// Decode the first frame at the start of `input`, appending to `out` without

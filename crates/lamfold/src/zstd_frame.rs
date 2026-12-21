@@ -32,6 +32,11 @@ pub(crate) struct Frame {
     pub(crate) content_size: Option<u64>,
     /// The checksum stored after the last block, when the header asks for one.
     pub(crate) checksum: Option<u32>,
+    /// The decoded size when the headers give it: The declared content size, or
+    /// the sum of the blocks when none of them is compressed (a compressed
+    /// block's header doesn't say what it holds). Never over what the blocks can
+    /// hold.
+    pub(crate) header_size: Option<u64>,
 }
 
 struct Reader<'a> {
@@ -125,6 +130,8 @@ pub(crate) fn scan_frame(input: &[u8]) -> Result<(Frame, &[u8])> {
         return Err(FoldError::Decompress("zstd_window_too_large"));
     }
     let block_max = window.min(BLOCK_SIZE_CEILING);
+    let mut output_bound = 0u64;
+    let mut compressed = false;
     loop {
         let header = r.le(3)?;
         let size = header >> 3;
@@ -141,9 +148,14 @@ pub(crate) fn scan_frame(input: &[u8]) -> Result<(Frame, &[u8])> {
         };
         let body =
             r.take(usize::try_from(stored).map_err(|_| FoldError::Corrupt("zstd_block_size"))?)?;
-        if block_type == 2 {
+        let produced = if block_type == 2 {
             check_sequences_header(body)?;
-        }
+            compressed = true;
+            block_max
+        } else {
+            size
+        };
+        output_bound = output_bound.saturating_add(produced);
         if header & 1 != 0 {
             break;
         }
@@ -156,6 +168,10 @@ pub(crate) fn scan_frame(input: &[u8]) -> Result<(Frame, &[u8])> {
     let frame = Frame {
         content_size,
         checksum,
+        header_size: match content_size {
+            Some(declared) => Some(declared.min(output_bound)),
+            None => (!compressed).then_some(output_bound),
+        },
     };
     let bytes = input
         .get(..r.taken)

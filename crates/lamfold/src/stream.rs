@@ -234,6 +234,13 @@ fn zstd(input: &[u8], max_out: usize) -> Result<(Vec<u8>, usize)> {
 
     let mut rest: &[u8] = input;
     let mut out = Vec::new();
+    // One allocation up front, so that the output never moves while it grows:
+    // A move holds the old and the new buffer together. A failure here isn't
+    // one, since the size comes from the input and the buffer still grows as
+    // the frames are decoded.
+    if let Some(size) = zstd_output_size(input, max_out) {
+        let _ = out.try_reserve_exact(size.saturating_add(crate::zstd_backend::DECODE_SLACK));
+    }
     let mut frames = 0usize;
     loop {
         if let Some(skip) = crate::zstd_frame::skippable_len(rest)? {
@@ -251,6 +258,32 @@ fn zstd(input: &[u8], max_out: usize) -> Result<(Vec<u8>, usize)> {
         return Err(FoldError::Corrupt("zstd_no_frame"));
     }
     Ok((out, input.len() - rest.len()))
+}
+
+/// What the zstd frames at the start of `input` decode to, when that can be
+/// known before decoding them into the result and is no more than `max_out`.
+/// It stops at the first thing that isn't a whole frame, which the decode then
+/// reports.
+#[cfg(any(feature = "codec-zstd", feature = "codec-zstd-zrip"))]
+fn zstd_output_size(input: &[u8], max_out: usize) -> Option<usize> {
+    let mut rest = input;
+    let mut total = 0usize;
+    loop {
+        if let Ok(Some(skip)) = crate::zstd_frame::skippable_len(rest) {
+            rest = rest.get(skip..).unwrap_or_default();
+            continue;
+        }
+        let Ok((frame, bytes)) = crate::zstd_frame::scan_frame(rest) else {
+            return Some(total);
+        };
+        let room = max_out - total;
+        let size = match frame.header_size {
+            Some(size) => usize::try_from(size).ok().filter(|&size| size <= room)?,
+            None => crate::zstd_backend::frame_len(bytes, room)?,
+        };
+        total += size;
+        rest = rest.get(bytes.len()..).unwrap_or_default();
+    }
 }
 
 #[cfg(not(any(feature = "codec-zstd", feature = "codec-zstd-zrip")))]

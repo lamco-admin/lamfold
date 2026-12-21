@@ -35,6 +35,15 @@ crate keeps its own changelog.
 
 ### Fixed
 
+- `decode_stream` of zstd holds the output once. ruzstd's output went into a
+  buffer per frame and was copied into the result after the frame's checks, so
+  a stream cost twice its size, or more while the buffers grew. It's decoded
+  straight into the result now, which is reserved once at its final size. A
+  200 MiB stream went from a peak of 2.8 to 2.9 times its size to 1.0. A frame
+  that declares no content size and has compressed blocks, as `zstd` writes
+  from a pipe, is decoded twice with ruzstd, the first time only to count its
+  bytes, so such a stream takes about twice the time. With
+  `codec-zstd-zrip` it isn't counted, and the result grows by doubling.
 - zstd frames are checked by lamfold itself, above the decoder, in one place
   that `decode`, `decode_into` and `decode_stream` all go through. ruzstd
   accepted frames that C zstd refuses, so a corrupt block could come back as
