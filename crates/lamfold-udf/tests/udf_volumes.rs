@@ -315,3 +315,56 @@ fn a_backup_anchor_opens_the_volume() {
         }
     }
 }
+
+// Partition maps.
+
+/// A Type 2 map naming its kind.
+fn type2(ident: &str) -> Vec<u8> {
+    let mut m = vec![0u8; 64];
+    m[0] = 2;
+    m[1] = 64;
+    m[5..5 + ident.len()].copy_from_slice(ident.as_bytes());
+    m
+}
+
+fn refusal(maps: &[Vec<u8>]) -> FoldError {
+    let mut v = one_file(2048);
+    v.volume(2048, maps);
+    open(&v.img).err().expect("the volume opened")
+}
+
+#[test]
+fn only_a_plain_physical_partition_is_read() {
+    for (ident, word) in [
+        ("*UDF Sparable Partition", "sparable"),
+        ("*UDF Virtual Partition", "virtual"),
+        ("*UDF Metadata Partition", "metadata"),
+        ("*Something Else", "Type 2"),
+    ] {
+        for maps in [vec![type2(ident)], vec![type1(), type2(ident)]] {
+            let e = refusal(&maps);
+            assert!(
+                matches!(e, FoldError::Unsupported(m) if m.contains(word)),
+                "{ident}: {e:?}"
+            );
+        }
+    }
+    let e = refusal(&[type1(), type1()]);
+    assert!(matches!(e, FoldError::Unsupported(_)), "{e:?}");
+    assert!(matches!(refusal(&[]), FoldError::Corrupt(_)));
+    // A map for a partition no Partition Descriptor describes.
+    assert!(matches!(
+        refusal(&[vec![1, 6, 1, 0, 7, 0]]),
+        FoldError::Corrupt(_)
+    ));
+}
+
+#[test]
+fn a_reference_to_a_second_partition_is_refused() {
+    let mut v = Vol::new(2048);
+    let mut ad = long_ad(5, 3);
+    put16(&mut ad, 8, 1);
+    v.dir(ROOT, &[(&latin("a"), 2)]);
+    v.fe(2, FILE, LONG, 5, &ad);
+    assert!(matches!(read(&v.img, "/a"), Err(FoldError::Corrupt(_))));
+}

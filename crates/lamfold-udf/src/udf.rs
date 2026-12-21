@@ -244,7 +244,14 @@ impl<S: BlockSource> Udf<S> {
             }
             // short_ad: position @4; long_ad: logical block @4 (partition ref @8).
             let block = u32::from_le_bytes([c[4], c[5], c[6], c[7]]);
-            let lbn = if etype == 0 { Some(block) } else { None };
+            let lbn = if etype == 0 {
+                if stride == 16 {
+                    check_partition_ref(c, 8)?;
+                }
+                Some(block)
+            } else {
+                None
+            };
             ex.push(Extent { lbn, len });
         }
         Ok(FileData::Extents(ex))
@@ -335,8 +342,8 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
             by_lbn: BTreeMap::new(),
         };
         // Walk the Main VDS for the Partition + Logical Volume descriptors.
-        let mut partition_start = None;
-        let mut lvd = None; // (logical_block_size, fsd_lb)
+        let mut partitions: Vec<(u16, u32)> = Vec::new(); // (number, start)
+        let mut lvd = None; // (logical_block_size, fsd_lb, partition number)
         let n_sectors = (mvds_len / block_size).min(MAX_VDS_SECTORS);
         for i in 0..n_sectors {
             let at = mvds_loc
@@ -346,21 +353,28 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
             match le_u16(&b, 0)? {
                 TAG_PARTITION => {
                     verify_tag(&b, TAG_PARTITION, at)?;
-                    partition_start = Some(le_u32(&b, 188)?);
+                    reserve(&mut partitions, 1)?;
+                    partitions.push((le_u16(&b, 22)?, le_u32(&b, 188)?));
                 }
                 TAG_LOGICAL_VOLUME => {
                     verify_tag(&b, TAG_LOGICAL_VOLUME, at)?;
                     let lbs = le_u32(&b, 212)?;
+                    let partition = physical_partition(&b)?;
+                    check_partition_ref(&b, 256)?;
                     let fsd_lb = le_u32(&b, 252)?; // LogicalVolumeContentsUse long_ad
-                    lvd = Some((lbs, fsd_lb));
+                    lvd = Some((lbs, fsd_lb, partition));
                 }
                 TAG_TERMINATING => break,
                 _ => {}
             }
         }
-        let partition_start =
-            partition_start.ok_or(FoldError::Corrupt("udf: no Partition Descriptor"))?;
-        let (lbs, fsd_lb) = lvd.ok_or(FoldError::Corrupt("udf: no Logical Volume Descriptor"))?;
+        let (lbs, fsd_lb, partition) =
+            lvd.ok_or(FoldError::Corrupt("udf: no Logical Volume Descriptor"))?;
+        let partition_start = partitions
+            .iter()
+            .rev()
+            .find_map(|&(number, start)| (number == partition).then_some(start))
+            .ok_or(FoldError::Corrupt("udf: no Partition Descriptor"))?;
         me.partition_start = partition_start;
         if !BLOCK_SIZES.contains(&lbs) {
             return Err(FoldError::Unsupported(
@@ -381,6 +395,7 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
             return Err(FoldError::Corrupt("udf: no File Set Descriptor"));
         }
         verify_tag(&fsd, TAG_FILE_SET, fsd_lb)?;
+        check_partition_ref(&fsd, 408)?;
         let root_icb_lb = le_u32(&fsd, 404)?; // Root Directory ICB long_ad
         let root = me.read_fe(root_icb_lb)?;
         me.intern(root_icb_lb, root)?; // node 0
@@ -515,6 +530,57 @@ fn address_in_partition(partition_start: u32, block: u32) -> Result<u32> {
         .ok_or(FoldError::Corrupt("udf: block address out of range"))
 }
 
+/// The partition number of a Logical Volume Descriptor's only map, which has
+/// to be a plain physical one (ECMA-167 3/10.7.2). The others translate block
+/// numbers, so reading them as physical returns the wrong blocks.
+fn physical_partition(lvd: &[u8]) -> Result<u16> {
+    let bad = FoldError::Corrupt("udf: partition map out of bounds");
+    let count = le_u32(lvd, 268)?;
+    let mut at = 440usize;
+    let mut physical = None;
+    let mut extra = false;
+    for _ in 0..count {
+        let Some(&[kind, len]) = lvd.get(at..at + 2) else {
+            return Err(bad);
+        };
+        let Some(map) = lvd.get(at..at + usize::from(len)) else {
+            return Err(bad);
+        };
+        match (kind, len) {
+            (1, 6) => extra |= physical.replace(le_u16(map, 4)?).is_some(),
+            (2, 64) => return Err(FoldError::Unsupported(type2_reason(map))),
+            _ => return Err(FoldError::Corrupt("udf: unknown partition map")),
+        }
+        at += usize::from(len);
+    }
+    if extra {
+        return Err(FoldError::Unsupported("udf: more than one partition"));
+    }
+    physical.ok_or(FoldError::Corrupt("udf: no partition map"))
+}
+
+/// Which of the OSTA UDF Type 2 maps (2.2.8 to 2.2.10) this is.
+fn type2_reason(map: &[u8]) -> &'static str {
+    let is = |name: &[u8]| map.get(5..).is_some_and(|id| id.starts_with(name));
+    if is(b"*UDF Sparable Partition") {
+        "udf: sparable partition not supported"
+    } else if is(b"*UDF Virtual Partition") {
+        "udf: virtual (VAT) partition not supported"
+    } else if is(b"*UDF Metadata Partition") {
+        "udf: metadata partition not supported"
+    } else {
+        "udf: unknown Type 2 partition map not supported"
+    }
+}
+
+/// With one partition map, the only valid partition reference is 0.
+fn check_partition_ref(d: &[u8], at: usize) -> Result<()> {
+    if le_u16(d, at)? != 0 {
+        return Err(FoldError::Corrupt("udf: partition reference out of range"));
+    }
+    Ok(())
+}
+
 /// Check a descriptor tag (ECMA-167 3/7.2): identifier, header checksum, the
 /// CRC over the body, and that the descriptor was written for `location`.
 fn verify_tag(d: &[u8], id: u16, location: u32) -> Result<()> {
@@ -581,6 +647,7 @@ fn parse_fids(
         let fc = data[p + 18]; // FileCharacteristics: bit2 deleted, bit3 parent
         let l_fi = data[p + 19] as usize;
         let icb_lbn = le_u32(data, p + 24)?; // ICB long_ad logical block
+        let icb_partition = p + 28;
         let l_iu = le_u16(data, p + 36)? as usize;
         let fi_off = p + 38 + l_iu;
         let fi = data
@@ -595,6 +662,7 @@ fn parse_fids(
         let described = data.get(p..data.len().min(p + described)).unwrap_or(&[]);
         verify_tag(described, TAG_FID, location)?;
         if fc & 0x08 == 0 && fc & 0x04 == 0 {
+            check_partition_ref(data, icb_partition)?;
             if let Some(name) = decode_udf_name(fi).filter(|n| is_file_name(n)) {
                 if out.len() >= max_entries {
                     return Err(FoldError::Unsupported(
