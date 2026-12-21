@@ -6,7 +6,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # Release candidate branches run the gates before anything merges.
+    branches: [main, "*-rc"]
   pull_request:
   # Weekly, so new toolchain lints and RustSec advisories surface between pushes.
   schedule:
