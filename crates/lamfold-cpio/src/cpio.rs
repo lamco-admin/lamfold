@@ -622,7 +622,7 @@ impl<S: BlockSource> FoldFrontend<S> for Cpio<S> {
             } else {
                 n.data.len as u64
             },
-            mode: n.mode,
+            mode: n.mode & 0o7777,
         })
     }
 

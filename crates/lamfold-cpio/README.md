@@ -36,6 +36,9 @@ directory tree. Spec: `the lamfold design spec` §4.
 | A name with a NUL in it | Ends at the NUL, as the kernel reads it |
 | A tree past 262,144 entries, 524,288 records or 32 MiB of names, or 4,194,304 path lookups | Refused: `Unsupported("cpio_too_many_entries")`, `"cpio_names_too_large"` or `"cpio_path_work_exceeded"` |
 
+`Metadata::mode` is the permission bits only (`mode & 0o7777`); the file type is
+`kind`.
+
 The whole input is read into memory once (read-capped), and the decompressed
 members together are capped at `lamfold::MAX_BOOT_FILE_BYTES` (512 MiB). Debian
 13's own initramfs (57 MiB, a microcode archive and then a compressed main one)

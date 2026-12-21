@@ -8,6 +8,10 @@ All notable changes to lamfold-cpio are documented here. The format is based on
 
 ### Fixed
 
+- `Metadata::mode` is the permission bits only (`mode & 0o7777`, with setuid,
+  setgid and sticky), as in the other lamfold crates, and `metadata` masks it
+  itself rather than relying on what the tree stored. Published 0.1.2 already
+  returned permission bits, so no value changes; the file type is in `kind`.
 - `open` bounds the path lookups it does to 4,194,304 components in all,
   counting those of a link's target, and returns
   `Unsupported("cpio_path_work_exceeded")` past that. A name can lead through 40

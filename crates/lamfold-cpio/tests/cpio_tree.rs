@@ -355,3 +355,27 @@ fn names_that_walk_an_existing_tree_have_a_work_limit() {
         other => panic!("{other:?}"),
     }
 }
+
+/// `Metadata::mode` is the permission bits (with setuid, setgid and sticky) and
+/// never a file type, for every kind of node, as in the other lamfold crates.
+#[test]
+fn metadata_mode_has_no_file_type_bits() {
+    let image = archive(&[
+        entry("setuid", 0o104_755, ""),
+        entry("dir", 0o041_777, ""),
+        entry("dir/link", 0o120_777, "setuid"),
+        entry("implied/leaf", FILE, ""),
+        record(b"fifo", 0o010_600, b""),
+    ]);
+    let mut fs = open(&image).unwrap();
+    for (path, mode) in [
+        ("setuid", 0o4755),
+        ("dir", 0o1777),
+        ("dir/link", 0o777),
+        ("implied", 0o755),
+        ("implied/leaf", 0o644),
+        ("fifo", 0o600),
+    ] {
+        assert_eq!(metadata(&mut fs, path).mode, mode, "{path}");
+    }
+}
