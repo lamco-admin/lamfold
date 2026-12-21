@@ -13,6 +13,9 @@ oracles (never copied):
 
   backhand (wcampbell)     MIT          (no_std-friendly reader shape)
   squashfs-ng deku notes   permissive   (field-layout cross-check)
+  libsqsh (Enno Boland)    BSD-2-Clause (permitted as an architecture reference
+                                         and test reader; no release of this
+                                         crate has taken anything from it yet)
 
 The following GPL implementations were explicitly FENCED OFF — not read, not
 transcribed — to preserve the clean-room:

@@ -62,6 +62,12 @@ All notable changes to lamfold-squash are documented here. The format is based o
   checked, and the end of a read near the top of the file's claimed size
   saturates.
 
+### Tests
+
+- The inputs kept in `fuzz/regression/fuzz_squash_walk` are replayed by
+  `cargo test`. One of them had a zlib checksum that only a fuzzing build skips,
+  so in an ordinary build it failed before reaching the sum it was kept for.
+
 ## [0.1.1] - 2026-10-15
 
 ### Fixed

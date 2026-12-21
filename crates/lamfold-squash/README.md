@@ -100,9 +100,12 @@ builds the fixtures.
 
 ```bash
 cargo build
-cargo test                                   # every fixture in tests/fixtures/
+cargo test                                   # fixtures, hand-built images, kept inputs
 cargo build --no-default-features            # no_std check
 ```
+
+`tests/squash_regressions.rs` replays the inputs that once broke the reader, from
+the workspace's `fuzz/regression/fuzz_squash_walk`.
 
 ## Contributing
 
