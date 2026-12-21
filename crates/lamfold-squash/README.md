@@ -100,6 +100,13 @@ which `mksquashfs` writes unless given `-no-exports`; without the table the call
 is `Unsupported`. The entry is checked against the number of the inode it leads
 to. A node found this way is the same one a listing gives.
 
+## Owners
+
+An inode holds two indexes into the id table, so uid and gid are any 32-bit
+values, and a volume has up to 65,535 distinct ones between them. An index past
+the table is `Corrupt`. `mksquashfs` 4.7.5 writes exactly 65,536 ids as a count
+of 0, which is refused, as `unsquashfs` refuses it.
+
 ## Memory and limits
 
 Nothing is allocated because an image says how long it is. Blocks are decoded

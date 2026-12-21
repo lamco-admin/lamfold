@@ -263,11 +263,22 @@ impl Image {
         self.inode(&b)
     }
 
+    /// Overwrite bytes of the inode at `inode_ref`, `field` bytes into it.
+    fn patch(&mut self, inode_ref: u64, field: usize, bytes: &[u8]) {
+        let block = (inode_ref >> 16) as usize / (META + 2);
+        let at = block * META + (inode_ref & 0xFFFF) as usize + field;
+        self.inodes[at..at + bytes.len()].copy_from_slice(bytes);
+    }
+
     /// Give the inode at `inode_ref` the number `number`.
     pub fn number(&mut self, inode_ref: u64, number: u32) {
-        let block = (inode_ref >> 16) as usize / (META + 2);
-        let at = block * META + (inode_ref & 0xFFFF) as usize + 12;
-        self.inodes[at..at + 4].copy_from_slice(&number.to_le_bytes());
+        self.patch(inode_ref, 12, &number.to_le_bytes());
+    }
+
+    /// Set the id table indexes of the inode at `inode_ref`.
+    pub fn owner(&mut self, inode_ref: u64, uid: u16, gid: u16) {
+        self.patch(inode_ref, 4, &uid.to_le_bytes());
+        self.patch(inode_ref, 6, &gid.to_le_bytes());
     }
 
     /// Append `bytes` to the xattr lists and return the reference to them.
