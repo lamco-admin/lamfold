@@ -66,6 +66,11 @@ impl Builder {
         b
     }
 
+    /// Overwrite bytes of inode `nid` (offset from the inode's start).
+    pub fn patch_inode(&mut self, nid: u64, at: usize, bytes: &[u8]) {
+        put(&mut self.img, nid as usize * 32 + at, bytes);
+    }
+
     /// A raw patch of the superblock (offset from the superblock's start), applied last.
     pub fn patch_sb(&mut self, at: usize, bytes: &[u8]) {
         self.sb_patches.push((at, bytes.to_vec()));
@@ -181,6 +186,35 @@ impl Builder {
         nid
     }
 
+    /// A full-index compressed regular file with an encoded-extents index
+    /// (`Z_EROFS_ADVISE_EXTENTS`). `records` are the raw record bytes, `recsz` 4,
+    /// 8, 16 or 32; `count` goes in the header for the two larger sizes, and
+    /// `lcbits_extra` (header byte 7) gives the lcluster size for the two smaller.
+    pub fn ext_file(
+        &mut self,
+        size: u64,
+        recsz: usize,
+        count: u32,
+        lcbits_extra: u8,
+        extra_advise: u16,
+        records: &[u8],
+    ) -> u64 {
+        let advise = 1u16 | (((recsz / 4).trailing_zeros() as u16) << 1) | extra_advise;
+        let mut tail = vec![0u8; 8];
+        put(&mut tail, 0, &count.to_le_bytes());
+        put(&mut tail, 4, &advise.to_le_bytes());
+        tail[7] = lcbits_extra;
+        // The header starts at the next multiple of 8 after the inode, which the
+        // inode already is; records follow at a multiple of recsz. A size past
+        // 32 bits needs the extended inode.
+        let extended = size > u64::from(u32::MAX);
+        let header_end = self.next_inode + if extended { 64 } else { 32 } + 8;
+        let pad = (recsz - header_end % recsz) % recsz;
+        tail.extend(std::iter::repeat_n(0, pad));
+        tail.extend_from_slice(records);
+        self.inode(extended, S_IFREG | 0o644, size, 1, 0, &tail)
+    }
+
     pub fn finish(mut self) -> Vec<u8> {
         let blocks = (self.meta_blocks + self.data.len() / self.bs) as u32;
         let mut img = std::mem::take(&mut self.img);
@@ -213,6 +247,53 @@ impl Builder {
         }
         img
     }
+}
+
+/// A source of `len` bytes that is zero except for the `(offset, bytes)` pieces,
+/// so a test can put data at a 48-bit block address without 30 TiB of memory.
+pub struct SparseSource {
+    pub len: u64,
+    pub pieces: Vec<(u64, Vec<u8>)>,
+}
+
+impl lamfold::BlockSource for SparseSource {
+    fn len(&self) -> u64 {
+        self.len
+    }
+
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> lamfold::Result<()> {
+        let end = offset
+            .checked_add(buf.len() as u64)
+            .filter(|&e| e <= self.len)
+            .ok_or(lamfold::FoldError::Io("read past the end"))?;
+        buf.fill(0);
+        for (at, bytes) in &self.pieces {
+            let (lo, hi) = (offset.max(*at), end.min(*at + bytes.len() as u64));
+            if lo < hi {
+                buf[(lo - offset) as usize..(hi - offset) as usize]
+                    .copy_from_slice(&bytes[(lo - at) as usize..(hi - at) as usize]);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// An LZ4 block that is one literal run: what a compressor emits for data it
+/// couldn't shrink.
+pub fn lz4_literals(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let n = data.len();
+    out.push((n.min(15) as u8) << 4);
+    if n >= 15 {
+        let mut rest = n - 15;
+        while rest >= 255 {
+            out.push(255);
+            rest -= 255;
+        }
+        out.push(rest as u8);
+    }
+    out.extend_from_slice(data);
+    out
 }
 
 /// Write `img` to `$LAMFOLD_DUMP_IMAGES/name` when the variable is set, so a

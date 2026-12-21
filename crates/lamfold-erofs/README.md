@@ -35,9 +35,10 @@ metadata here, anchor trust in lamfold's native fs-verity Merkle. Spec:
 | Composefs images (`mkcomposefs`): Metadata, symlinks and files kept in the image read; a file whose data is in the object store (`overlay.metacopy`) is refused with `Unsupported`, and `Erofs::external_data` returns its `overlay.redirect` | Read, refused per file |
 | The shepherd: `MerkleVerifier` gates every data block read; tampered media fails with `VerifyFailed` | Done |
 | ztailpacking (`-E ztailpacking`, a file's last pcluster inline in its metadata), fragments and the packed inode (`-E fragments`, `all-fragments`, `fragdedupe`: file tails or whole small files in one hidden file, which may itself be compressed), plain pclusters stored interlaced, and deduplicated pclusters (`-E dedupe`) for every algorithm | Read (`--zD` compressed directories too) |
-| The 48-bit layout, metabox, unknown incompat features | Refused at open with `Unsupported` |
+| The 48-bit layout (`-E 48bit`): block addresses above 32 bits in inodes, 8-byte chunk indexes with a 48-bit address, the 8-byte root nid, the device table's high halves, dot-omitted directories, and the encoded-extents index of compressed files (4, 8, 16 and 32-byte records, holes, raw and shifted extents, a fragment as the last extent) | Read. The kernel and erofs-utils label it experimental; `ReadPolicy` has no switch yet. Verified against 52 images from mkfs.erofs 1.9.4 and the `dev` branch; hand-built images cover block addresses above 2^32 and the 8- and 32-byte record sizes (no tool here writes them) |
+| Metabox, unknown incompat features | Refused at open with `Unsupported` |
 | Extra devices (`--blobdev`, the device table): 4- and 8-byte chunk indexes with device ids, the unified address space | Read; the caller supplies each device with `Erofs::attach_device` (see `docs/DEVICES.md`). A file whose device wasn't supplied fails with `Unsupported`, never as zeros |
-| 48-bit chunk indexes, encoded extents, Linux 7.2's hole pclusters (no released erofs-utils writes them yet) | Refused per file with `Unsupported` |
+| Linux 7.2's hole pclusters in the legacy index (no released erofs-utils writes them yet) | Refused per file with `Unsupported` |
 
 Compressed files are read a pcluster at a time: A read decodes only the
 pclusters it needs into buffers held to the format's caps (1 MiB encoded, 12 MiB

@@ -24,7 +24,7 @@ use crate::extent_cache::ExtentCache;
 use crate::pcluster::{decode_extent, zeroed_buffer, DecodeContext};
 use crate::policy::{CompressionAlgorithm, ReadPolicy};
 use crate::xattr::{find_external_data, ExternalData, InlineXattrs, XattrAreas};
-use crate::zmap::{Extent, Origin, ZGeometry, LC_PLAIN};
+use crate::zmap::{Cursor, Extent, Origin, ZGeometry, LC_PLAIN};
 
 const SUPER_OFFSET: u64 = 1024;
 /// Block sizes run from 512 bytes. erofs-utils accepts up to a limit it is built
@@ -46,6 +46,8 @@ const SB_XATTR_PREFIX_START: usize = 92;
 const SB_EXTRA_DEVICES: usize = 86;
 const SB_DEVT_SLOTOFF: usize = 88;
 const SB_PACKED_NID: usize = 96;
+/// With the 48-bit layout: the root's nid when non-zero (else the 16-bit one).
+const SB_ROOTNID_8B: usize = 112;
 
 // `feature_incompat` bits. Three values carry two features each (0x2 is
 // COMPR_CFGS and BIG_PCLUSTER, 0x8 DEVICE_TABLE and COMPR_HEAD2, 0x20 FRAGMENTS
@@ -83,7 +85,14 @@ const CHUNK_INDEXES: u16 = 0x0020;
 const CHUNK_48BIT: u16 = 0x0040;
 const CHUNK_FORMAT_ALL: u16 = 0x007f;
 /// A chunk at this block address is a hole: It reads as zeros.
-const NULL_BLKADDR: u32 = u32::MAX;
+const NULL_BLKADDR: u64 = u64::MAX;
+/// Block addresses are 32 bits, or 48 with the 48-bit layout.
+const ADDR_MASK_32: u64 = (1 << 32) - 1;
+const ADDR_MASK_48: u64 = (1 << 48) - 1;
+/// `EROFS_I_ALL`: The `i_format` bits that mean something. Bit 4 is NLINK_1 on
+/// non-directories and DOT_OMITTED on directories.
+const I_FORMAT_ALL: u16 = 0x1f;
+const I_FORMAT_NLINK_1_OR_DOT_OMITTED: u16 = 0x10;
 /// The most bytes a directory may claim. A directory of this size lists about
 /// five million entries at the format's 12-byte minimum, far more than any real
 /// one (a 60,000-entry directory is 2.5 MB).
@@ -118,10 +127,14 @@ struct ErofsInode {
     size: u64,
     mode: u16,
     layout: u8,
-    raw_blkaddr: u32,
+    /// The inode's `i_u` and, with the 48-bit layout, the block address's high
+    /// half from `i_nb`; for a chunk-based inode the low 16 bits are the chunk
+    /// format.
+    raw_blkaddr: u64,
     inline_off: u64,
     /// The compression map header, parsed on the first read of a compressed inode.
     zgeo: Option<ZGeometry>,
+    zcursor: Cursor,
     /// Where the inline xattr area starts and how long it is (0 for none).
     xattr_off: u64,
     xattr_size: u64,
@@ -161,6 +174,16 @@ pub struct Erofs<S: BlockSource> {
     devices: Vec<ExtraDevice<S>>,
     /// Applied to a chunk index's device id before it is used.
     device_id_mask: u16,
+    /// The 48-bit layout: block addresses in inodes and chunk indexes have a
+    /// high half.
+    bits48: bool,
+}
+
+/// The byte offset of block `blk` of a device. A 48-bit block address times a
+/// 64 KiB block overflows 64 bits, which a hostile image can ask for.
+fn block_offset(blk: u64, block_size: u64) -> Result<u64> {
+    blk.checked_mul(block_size)
+        .ok_or(FoldError::Corrupt("erofs: block address out of range"))
 }
 
 /// Both operands come from the image (a block address and a file offset up to
@@ -186,6 +209,9 @@ impl<S: BlockSource> Erofs<S> {
         // compact inodes are 32 B; read 32 first, then the rest if extended.
         self.src.read_at(off, &mut hdr[..32])?;
         let format = le_u16(&hdr, 0)?;
+        if format & !I_FORMAT_ALL != 0 {
+            return Err(FoldError::Unsupported("erofs: unsupported i_format bits"));
+        }
         let extended = format & 1 != 0;
         let inode_size = if extended { 64 } else { 32 };
         if extended {
@@ -204,7 +230,6 @@ impl<S: BlockSource> Erofs<S> {
         } else {
             u64::from(le_u32(&hdr, 8)?)
         };
-        let raw_blkaddr = le_u32(&hdr, 16)?;
         let layout = ((format >> 1) & 7) as u8;
         let kind = match mode & 0xF000 {
             0x8000 => FileKind::Regular,
@@ -212,6 +237,29 @@ impl<S: BlockSource> Erofs<S> {
             0xA000 => FileKind::Symlink,
             _ => FileKind::Other,
         };
+        // The high half of a 48-bit block address is `i_nb`. A compact inode keeps
+        // its link count there unless it is a non-directory with NLINK_1 set, so
+        // those are the only compact ones with a high half (erofs-utils
+        // `erofs_read_inode_from_disk`).
+        let has_hi = self.bits48
+            && (extended
+                || (kind != FileKind::Directory && format & I_FORMAT_NLINK_1_OR_DOT_OMITTED != 0));
+        let lo = u64::from(le_u32(&hdr, 16)?);
+        let mut raw_blkaddr = if has_hi {
+            lo | u64::from(le_u16(&hdr, 6)?) << 32
+        } else {
+            lo
+        };
+        let addr_mask = if has_hi { ADDR_MASK_48 } else { ADDR_MASK_32 };
+        if layout == FLAT_PLAIN
+            && matches!(
+                kind,
+                FileKind::Regular | FileKind::Directory | FileKind::Symlink
+            )
+            && (raw_blkaddr ^ NULL_BLKADDR) & addr_mask == 0
+        {
+            raw_blkaddr = NULL_BLKADDR;
+        }
         let inline_off = off
             .checked_add(inode_size)
             .and_then(|x| x.checked_add(xattr_size))
@@ -229,6 +277,7 @@ impl<S: BlockSource> Erofs<S> {
                 raw_blkaddr,
                 inline_off,
                 zgeo: None,
+                zcursor: Cursor::default(),
                 xattr_off: off + inode_size,
                 xattr_size,
                 external: None,
@@ -329,13 +378,17 @@ impl<S: BlockSource> Erofs<S> {
                     out.fill(0);
                     return Ok(total);
                 }
-                let base = u64::from(raw_blkaddr) * bs;
+                let base = block_offset(raw_blkaddr, bs)?;
                 self.read_data(0, offset_on_disk(base, off)?, out)?;
                 Ok(total)
             }
             FLAT_INLINE => {
                 let full_bytes = (size / bs) * bs;
-                let base = u64::from(raw_blkaddr) * bs;
+                let base = if full_bytes == 0 {
+                    0
+                } else {
+                    block_offset(raw_blkaddr, bs)?
+                };
                 let mut p = off;
                 while p < end {
                     let in_blocks = p < full_bytes;
@@ -377,7 +430,7 @@ impl<S: BlockSource> Erofs<S> {
     /// 4-byte entry has no id, so its address is in the unified address space.
     fn read_chunked(
         &mut self,
-        raw_blkaddr: u32,
+        raw_blkaddr: u64,
         inline_off: u64,
         off: u64,
         end: u64,
@@ -387,11 +440,12 @@ impl<S: BlockSource> Erofs<S> {
         if format & !CHUNK_FORMAT_ALL != 0 {
             return Err(FoldError::Corrupt("erofs: unknown chunk format bits"));
         }
-        if format & CHUNK_48BIT != 0 {
-            return Err(FoldError::Unsupported(
-                "erofs: 48-bit chunk indexes not supported",
-            ));
-        }
+        // A 4-byte block map has no room for a high half whatever the flag says.
+        let addr_mask = if format & CHUNK_INDEXES != 0 && format & CHUNK_48BIT != 0 {
+            ADDR_MASK_48
+        } else {
+            ADDR_MASK_32
+        };
         let chunkbits = u32::from(self.blkszbits) + u32::from(format & CHUNK_BLKBITS_MASK);
         if chunkbits > 40 {
             return Err(FoldError::Corrupt("erofs: implausible chunk size"));
@@ -422,21 +476,26 @@ impl<S: BlockSource> Erofs<S> {
             let (device_id, hole) = if unit == 8 {
                 let mut e = [0u8; 8];
                 self.src.read_at(entry_pos, &mut e)?;
-                // Bytes 0..2 are the high half of a 48-bit address, which is
-                // refused above; 2..4 the device id.
-                let blkaddr = u32::from_le_bytes([e[4], e[5], e[6], e[7]]);
+                // Bytes 0..2 are the high half of a 48-bit address, 2..4 the
+                // device id.
+                let lo = u64::from(u32::from_le_bytes([e[4], e[5], e[6], e[7]]));
+                let hi = u64::from(u16::from_le_bytes([e[0], e[1]]));
+                let blkaddr = (lo | hi << 32) & addr_mask;
                 let id = u16::from_le_bytes([e[2], e[3]]) & self.device_id_mask;
-                (id, (blkaddr != NULL_BLKADDR).then_some(blkaddr))
+                (
+                    id,
+                    ((blkaddr ^ NULL_BLKADDR) & addr_mask != 0).then_some(blkaddr),
+                )
             } else {
                 let mut e = [0u8; 4];
                 self.src.read_at(entry_pos, &mut e)?;
-                let blkaddr = u32::from_le_bytes(e);
-                (0, (blkaddr != NULL_BLKADDR).then_some(blkaddr))
+                let blkaddr = u64::from(u32::from_le_bytes(e));
+                (0, (blkaddr != ADDR_MASK_32).then_some(blkaddr))
             };
             match hole {
                 None => seg.fill(0),
                 Some(blkaddr) => {
-                    let disk = offset_on_disk(u64::from(blkaddr) * bs, within)?;
+                    let disk = offset_on_disk(block_offset(blkaddr, bs)?, within)?;
                     self.read_data(device_id, disk, seg)?;
                 }
             }
@@ -525,7 +584,16 @@ impl<S: BlockSource> Erofs<S> {
         let mut p = off;
         while p < end {
             if self.extents.covering(nid, p).is_none() {
-                let ext = geo.map_extent(&mut self.src, p)?;
+                let mut cursor = self.inode(nid)?.zcursor;
+                let mapped = geo.map_extent(&mut self.src, p, &mut cursor);
+                if let Some(inode) = self.inodes.get_mut(&nid) {
+                    inode.zcursor = cursor;
+                }
+                let ext = mapped?;
+                if ext.origin == Origin::Hole {
+                    p = zero_hole(&ext, p, end, off, buf)?;
+                    continue;
+                }
                 if ext.origin == Origin::Fragment {
                     p = self.read_fragment(nid, &ext, p, end, off, buf)?;
                     continue;
@@ -747,7 +815,13 @@ impl<S: BlockSource> Erofs<S> {
         }
         let incompat = le_u32(&sb, SB_FEATURE_INCOMPAT)?;
         refuse_unsupported_features(incompat)?;
-        let root_nid = u64::from(le_u16(&sb, 14)?);
+        let bits48 = incompat & INCOMPAT_48BIT != 0;
+        let root_8b = le_u64(&sb, SB_ROOTNID_8B)?;
+        let root_nid = if bits48 && root_8b != 0 {
+            root_8b
+        } else {
+            u64::from(le_u16(&sb, 14)?)
+        };
         let meta_off = u64::from(le_u32(&sb, 40)?) * block_size;
         let mut me = Erofs {
             src,
@@ -775,6 +849,7 @@ impl<S: BlockSource> Erofs<S> {
                 + u64::from(sb[SB_EXTSLOTS]) * SB_EXTSLOT_SIZE,
             devices: Vec::new(),
             device_id_mask: 0,
+            bits48,
         };
         // The count counts only with the table bit; erofs-utils reads it that way.
         let extra = if incompat & INCOMPAT_DEVICE_TABLE != 0 {
@@ -1039,6 +1114,20 @@ impl<S: BlockSource> FoldFrontend<S> for Erofs<S> {
     }
 }
 
+/// Zero the part of `p..end` that falls in the hole `ext` and return where it
+/// stopped.
+fn zero_hole(ext: &Extent, p: u64, end: u64, off: u64, buf: &mut [u8]) -> Result<u64> {
+    let seg_end = core::cmp::min(end, ext.la.saturating_add(ext.llen));
+    let n = usize::try_from(seg_end - p)
+        .map_err(|_| FoldError::Corrupt("erofs: hole length out of range"))?;
+    let dst = usize::try_from(p - off)
+        .map_err(|_| FoldError::Corrupt("erofs: hole offset out of range"))?;
+    buf.get_mut(dst..dst.saturating_add(n))
+        .ok_or(FoldError::Corrupt("erofs: hole read past the buffer"))?
+        .fill(0);
+    Ok(seg_end)
+}
+
 /// Check the superblock's CRC-32C. It covers the block that holds the
 /// superblock from byte 1024 (the boot area before it is left to boot
 /// sectors), or, for blocks of 1024 bytes or less, one block's worth of bytes
@@ -1091,9 +1180,6 @@ fn refuse_unsupported_features(incompat: u32) -> Result<()> {
     // Metabox needs the 48-bit layout, so check it first to name the cause.
     if incompat & INCOMPAT_METABOX != 0 {
         return Err(FoldError::Unsupported("erofs: metabox not supported"));
-    }
-    if incompat & INCOMPAT_48BIT != 0 {
-        return Err(FoldError::Unsupported("erofs: 48-bit layout not supported"));
     }
     Ok(())
 }

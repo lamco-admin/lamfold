@@ -8,6 +8,28 @@ All notable changes to lamfold-erofs are documented here. The format is based on
 
 ### Added
 
+- **The 48-bit layout and encoded extents.** Volumes made with `mkfs.erofs -E 48bit`
+  (and `-E dot-omitted`, which needs it) were refused at open. They read now:
+  Block addresses have a high half (inodes, 8-byte chunk indexes with the 48-bit
+  format bit, device table slots), the root nid can be 8 bytes, and compressed
+  files use the encoded-extents index (`Z_EROFS_ADVISE_EXTENTS`) that mkfs writes
+  with 48bit: records of 4 bytes (the lengths of consecutive extents), 8, 16 or
+  32 bytes, with algorithm and partial-reference bits in the length, raw extents
+  stored at unaligned addresses, holes (a zero length), and a fragment as the last
+  extent. A compact inode's address has a high half only when it is a
+  non-directory with NLINK_1, as in erofs-utils; a 4-byte extent index keeps a
+  cursor so reading a file in order costs one record a step. Physical addresses
+  are checked against wrap and the 48-bit block limit. Dot-omitted directories
+  needed nothing, since listings skip `.` and `..`. Verified against 52 images
+  from mkfs.erofs 1.9.4 and the `dev` branch (plain, chunked, blob device,
+  lz4, lz4hc, lzma, zstd, deflate, big pclusters, ztailpacking, fragments,
+  dedupe, `--zD`, block sizes 1 KiB to 64 KiB), all identical to the source tree;
+  `fsck.erofs` from `dev` agrees with the tree on all of the dev ones. Block
+  addresses above 2^32 and the 8- and 32-byte record sizes are HAND-BUILT test
+  images, labeled so (`fsck.erofs` reads the extent ones to the same bytes).
+  The format and the kernel call this layout experimental.
+- `i_format` bits above bit 4 are reserved; an inode that sets one fails with
+  `Unsupported`, as erofs-utils refuses it.
 - **Extra devices.** A volume with a device table (`mkfs.erofs --blobdev`) was
   refused at open. It opens now, `Erofs::extra_device_count` and
   `Erofs::extra_devices` (a `DeviceInfo` each: id, tag, declared blocks, start in

@@ -39,6 +39,16 @@ erofs-utils (https://git.kernel.org/pub/scm/linux/kernel/git/xiang/erofs-utils.g
             the dev branch commit 0538bc0 (2026-12-12), MIT option, written afresh
             in Rust; include/erofs_fs.h at the same commit gives struct
             erofs_deviceslot and the chunk index.
+            The 48-bit layout follows erofs_read_inode_from_disk in lib/namei.c
+            (the high half of a block address lives in i_nb, and only for
+            extended inodes and for compact non-directories with NLINK_1),
+            erofs_read_superblock in lib/super.c (the 8-byte root nid) and
+            __erofs_map_blocks in lib/data.c (the 48-bit chunk index mask). The
+            encoded-extents index (record sizes, the lookup, the plen format and
+            partial bits, the fragment record) follows z_erofs_map_blocks_ext and
+            z_erofs_fill_inode_lazy in lib/zmap.c and, for what each record means,
+            z_erofs_write_extents and z_erofs_write_mapheader in lib/compress.c,
+            all at the dev commit 0538bc0, MIT option, written afresh in Rust.
             Copyright (C) 2017-2021 HUAWEI, Inc. and Alibaba Cloud; MIT.
 
 composefs (https://github.com/containers/composefs), libcomposefs 1.0.8

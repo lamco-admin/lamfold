@@ -16,6 +16,13 @@
 //! has 14 bits an entry and so holds logical clusters of up to 12 bits; larger
 //! blocks (13 and 14 bits) use the two-entry form for the whole file.
 //!
+//! A full-index inode of a 48-bit volume may instead carry an encoded-extents
+//! index (`Z_EROFS_ADVISE_EXTENTS`): an array of records, each giving one
+//! extent's encoded bytes by address and length, with the algorithm in the top
+//! bits of the length. There are no lclusters to walk; the lookup is a binary
+//! search of the records, or with the two small record sizes a direct index.
+//! A zero length is a hole.
+//!
 //! Format limits, from `erofs_fs.h` in erofs-utils v1.9.4 (SPDX MIT):
 //! `Z_EROFS_PCLUSTER_MAX_SIZE` is 1 MiB of encoded data and
 //! `Z_EROFS_PCLUSTER_MAX_DSIZE` is 12 MiB of decoded data. Every buffer sized
@@ -96,6 +103,8 @@ pub(crate) enum Origin {
     Inline,
     /// Plain file bytes at offset `pa` of the packed inode: nothing to decode.
     Fragment,
+    /// No data: the range reads as zeros and nothing is stored for it.
+    Hole,
 }
 
 /// What the header says about the file's last extent.
@@ -136,6 +145,53 @@ pub(crate) struct Extent {
     pub interlaced: bool,
 }
 
+/// The encoded-extents index of a full-index inode (`Z_EROFS_ADVISE_EXTENTS`):
+/// an array of records, each saying where one extent's encoded bytes are.
+#[derive(Clone, Copy, Debug)]
+struct ExtIndex {
+    /// Bytes per record: 4, 8, 16 or 32.
+    recsz: u64,
+    /// Records. For the two small sizes, one per lcluster of the file.
+    count: u64,
+    /// The first record.
+    base: u64,
+    /// With 4-byte records: the physical address of the first extent; each
+    /// next one follows the one before.
+    first_pa: u64,
+}
+
+/// One extent record as the index gives it, with where its logical range ends.
+struct Record {
+    lstart: u64,
+    lend: u64,
+    plen_raw: u32,
+    pa: u64,
+    last: bool,
+    recsz: u64,
+}
+
+/// Where the last lookup of a 4-byte-record extent index stopped, so that
+/// reading a file in order costs one record a step rather than a walk from the
+/// start (each record's address is the sum of the lengths before it).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Cursor {
+    lcn: u64,
+    pa: u64,
+}
+
+/// `Z_EROFS_EXTENT_PLEN_MASK`: the encoded length is the low 21 bits.
+const EXTENT_PLEN_MASK: u32 = (1 << 21) - 1;
+/// `Z_EROFS_EXTENT_PLEN_PARTIAL`.
+const EXTENT_PLEN_PARTIAL: u32 = 1 << 27;
+/// `Z_EROFS_EXTENT_PLEN_FMT_BIT`: the top four bits are the algorithm plus one,
+/// or 0 for data stored as it is.
+const EXTENT_PLEN_FMT_BIT: u32 = 28;
+/// The advise bits that give the record size of an encoded-extents index.
+const ADVISE_EXTENTS: u16 = 0x0001;
+const ADVISE_EXTRECSZ_BIT: u32 = 1;
+/// A physical address is at most 48 bits of blocks.
+const PHYS_BLOCKS_BITS: u32 = 48;
+
 /// The per-inode facts the index walk needs, parsed once from the map header.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ZGeometry {
@@ -152,6 +208,8 @@ pub(crate) struct ZGeometry {
     tail_head: u64,
     /// The whole file is in the packed inode, and there is no index.
     whole_fragment: bool,
+    /// Set for an encoded-extents index, which has no lclusters to walk.
+    ext: Option<ExtIndex>,
 }
 
 impl ZGeometry {
@@ -182,6 +240,7 @@ impl ZGeometry {
                 },
                 tail_head: 0,
                 whole_fragment: true,
+                ext: None,
             });
         }
         let advise = u16::from_le_bytes([hdr[4], hdr[5]]);
@@ -189,15 +248,11 @@ impl ZGeometry {
         if lcbits > 30 {
             return Err(FoldError::Corrupt("erofs: implausible lclusterbits"));
         }
+        if layout == LAYOUT_FULL && advise & ADVISE_EXTENTS != 0 {
+            return Self::read_extents(src, size, blkbits, lcbits, advise, &hdr, header_off);
+        }
         let index_base = match layout {
-            LAYOUT_FULL => {
-                if advise & ADVISE_COMPACTED_2B != 0 {
-                    return Err(FoldError::Unsupported(
-                        "erofs: encoded extents not supported",
-                    ));
-                }
-                header_off.checked_add(16)
-            }
+            LAYOUT_FULL => header_off.checked_add(16),
             LAYOUT_COMPACT => {
                 // An entry is `max(lclusterbits, 12)` value bits and a 2-bit type.
                 // The sixteen-per-pack form (COMPACTED_2B) has 14 bits an entry,
@@ -243,11 +298,251 @@ impl ZGeometry {
             tail,
             tail_head: 0,
             whole_fragment: false,
+            ext: None,
         };
         if !matches!(geo.tail, Tail::None) && size > 0 {
             geo.locate_tail(src)?;
         }
         Ok(geo)
+    }
+
+    /// The encoded-extents header: the record size from the advise bits, and for
+    /// the sizes that carry one the extent count, which must fit the image. The
+    /// two small sizes have a record per lcluster, with the lcluster size from
+    /// the header's cluster bits.
+    fn read_extents<S: BlockSource>(
+        src: &mut S,
+        size: u64,
+        blkbits: u32,
+        lcbits: u32,
+        advise: u16,
+        hdr: &[u8; 8],
+        header_off: u64,
+    ) -> Result<Self> {
+        let recsz = 4u64 << ((advise >> ADVISE_EXTRECSZ_BIT) & 3);
+        let corrupt = FoldError::Corrupt("erofs: extent table out of range");
+        let base = header_off
+            .checked_add(8 + recsz - 1)
+            .map(|x| x & !(recsz - 1))
+            .ok_or(FoldError::Corrupt("erofs: index offset out of range"))?;
+        let (count, first_pa, table) = if recsz <= 8 {
+            let count = size.div_ceil(1u64 << lcbits);
+            let first_pa = if recsz == 4 {
+                let mut pa = [0u8; 8];
+                src.read_at(base, &mut pa)?;
+                u64::from_le_bytes(pa)
+            } else {
+                0
+            };
+            let table = if recsz == 4 { base + 8 } else { base };
+            (count, first_pa, table)
+        } else {
+            let count = u64::from(u32::from_le_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]))
+                | u64::from(u16::from_le_bytes([hdr[6], hdr[7]])) << 32;
+            (count, 0, base)
+        };
+        let end = count
+            .checked_mul(recsz)
+            .and_then(|n| n.checked_add(table))
+            .ok_or(corrupt)?;
+        if end > src.len() && size > 0 {
+            return Err(FoldError::Corrupt("erofs: extent table past the image"));
+        }
+        Ok(Self {
+            layout: LAYOUT_FULL,
+            size,
+            blkbits,
+            lcbits,
+            advise,
+            algos: [0, 0],
+            index_base: 0,
+            tail: Tail::None,
+            tail_head: 0,
+            whole_fragment: false,
+            ext: Some(ExtIndex {
+                recsz,
+                count,
+                base: table,
+                first_pa,
+            }),
+        })
+    }
+
+    /// The extent of an encoded-extents index that holds `off`. Follows
+    /// `z_erofs_map_blocks_ext` in erofs-utils `lib/zmap.c`: With the two
+    /// small record sizes the extent is the lcluster that holds `off`; with the
+    /// larger ones a binary search over the records' logical starts.
+    fn map_encoded<S: BlockSource>(
+        &self,
+        src: &mut S,
+        ix: &ExtIndex,
+        off: u64,
+        cursor: &mut Cursor,
+    ) -> Result<Extent> {
+        let (mut lstart, mut lend) = (self.size, self.size);
+        let (plen_raw, pa, last);
+        if ix.recsz <= 8 {
+            let lcn = off >> self.lcbits;
+            if lcn >= ix.count {
+                return Err(FoldError::Corrupt("erofs: extent past the end of the file"));
+            }
+            let start = self.lcluster_start(lcn)?;
+            lstart = start;
+            lend = core::cmp::min(self.size, start.saturating_add(self.lcluster_size()));
+            last = lcn + 1 >= ix.count;
+            if ix.recsz == 8 {
+                let mut r = [0u8; 8];
+                src.read_at(ix.base + lcn * 8, &mut r)?;
+                plen_raw = u32::from_le_bytes([r[0], r[1], r[2], r[3]]);
+                pa = u64::from(u32::from_le_bytes([r[4], r[5], r[6], r[7]]));
+            } else {
+                // Lcluster 0 is the cursor's unset state, which starts at the first address.
+                let (mut at, mut run) = if cursor.lcn > 0 && cursor.lcn <= lcn {
+                    (cursor.lcn, cursor.pa)
+                } else {
+                    (0, ix.first_pa)
+                };
+                let mut chunk = [0u8; 2048];
+                while at < lcn {
+                    let n = core::cmp::min(lcn - at, (chunk.len() / 4) as u64) as usize;
+                    let part = chunk
+                        .get_mut(..n * 4)
+                        .ok_or(FoldError::Corrupt("erofs: extent chunk"))?;
+                    src.read_at(ix.base + at * 4, part)?;
+                    for rec in part.as_chunks::<4>().0 {
+                        let plen = u32::from_le_bytes(*rec);
+                        run = run
+                            .checked_add(u64::from(plen & EXTENT_PLEN_MASK))
+                            .ok_or(FoldError::Corrupt("erofs: extent address wraps"))?;
+                    }
+                    at += n as u64;
+                }
+                let mut r = [0u8; 4];
+                src.read_at(ix.base + lcn * 4, &mut r)?;
+                plen_raw = u32::from_le_bytes(r);
+                pa = run;
+                *cursor = Cursor { lcn, pa: run };
+            }
+        } else {
+            let (mut l, mut r) = (0u64, ix.count);
+            let (mut plen_found, mut pa_found) = (0u32, 0u64);
+            while l < r {
+                let mid = l + (r - l) / 2;
+                let mut rec = [0u8; 32];
+                let rec = rec
+                    .get_mut(..ix.recsz as usize)
+                    .ok_or(FoldError::Corrupt("erofs: extent record size"))?;
+                src.read_at(ix.base + mid * ix.recsz, rec)?;
+                let word = |at: usize| {
+                    rec.get(at..at + 4)
+                        .and_then(|b| <[u8; 4]>::try_from(b).ok())
+                        .map_or(0, u32::from_le_bytes)
+                };
+                let mut la = u64::from(word(12));
+                if ix.recsz > 16 {
+                    la |= u64::from(word(16)) << 32;
+                }
+                if la > off {
+                    r = mid;
+                    if la > lend {
+                        return Err(FoldError::Corrupt("erofs: extent starts past the file"));
+                    }
+                    lend = la;
+                } else {
+                    l = mid + 1;
+                    if off == la {
+                        r = core::cmp::min(l + 1, r);
+                    }
+                    lstart = la;
+                    plen_found = word(0);
+                    pa_found = u64::from(word(4)) | u64::from(word(8)) << 32;
+                }
+            }
+            plen_raw = plen_found;
+            pa = pa_found;
+            last = l >= ix.count;
+        }
+        let rec = Record {
+            lstart,
+            lend,
+            plen_raw,
+            pa,
+            last,
+            recsz: ix.recsz,
+        };
+        self.encoded_extent(off, &rec)
+    }
+
+    /// Turn what the index record said into an [`Extent`], with the format's
+    /// caps and the 48-bit physical address limit applied.
+    fn encoded_extent(&self, off: u64, rec: &Record) -> Result<Extent> {
+        let Record {
+            lstart,
+            lend,
+            plen_raw,
+            pa,
+            last,
+            recsz,
+        } = *rec;
+        if lstart >= lend {
+            // Nothing covers `off` up to the next extent's start: a hole.
+            return self.hole_extent(off, lend);
+        }
+        if last && self.advise & ADVISE_FRAGMENT_PCLUSTER != 0 {
+            let frag = u64::from(plen_raw) | if recsz > 4 { pa << 32 } else { 0 };
+            return Ok(self.fragment_extent(lstart, frag, LC_PLAIN));
+        }
+        let plen = u64::from(plen_raw & EXTENT_PLEN_MASK);
+        if plen == 0 {
+            return self.hole_extent(lstart, lend);
+        }
+        let fmt = plen_raw >> EXTENT_PLEN_FMT_BIT;
+        let llen = lend - lstart;
+        if plen > PCLUSTER_MAX_ENCODED {
+            return Err(FoldError::Unsupported(
+                "erofs: pcluster above the 1 MiB format cap",
+            ));
+        }
+        if llen > PCLUSTER_MAX_DECODED {
+            return Err(FoldError::Unsupported(
+                "erofs: pcluster above the 12 MiB format cap",
+            ));
+        }
+        // The wraparound of a 48-bit address was a kernel crash in 2025.
+        if pa.checked_add(plen).is_none() || pa >> self.blkbits >> PHYS_BLOCKS_BITS != 0 {
+            return Err(FoldError::Corrupt("erofs: extent address out of range"));
+        }
+        let ty = if fmt == 0 { LC_PLAIN } else { LC_HEAD1 };
+        let aligned = (pa | plen) & (self.block_size() - 1) == 0;
+        Ok(Extent {
+            la: lstart,
+            llen,
+            pa,
+            plen,
+            ty,
+            algo: u8::try_from(fmt.saturating_sub(1)).unwrap_or(u8::MAX),
+            partial_ref: plen_raw & EXTENT_PLEN_PARTIAL != 0,
+            origin: Origin::Blocks,
+            interlaced: ty == LC_PLAIN && self.advise & ADVISE_INTERLACED_PCLUSTER != 0 && aligned,
+        })
+    }
+
+    fn hole_extent(&self, la: u64, end: u64) -> Result<Extent> {
+        let llen = end
+            .checked_sub(la)
+            .filter(|&n| n > 0)
+            .ok_or(FoldError::Corrupt("erofs: empty extent"))?;
+        Ok(Extent {
+            la,
+            llen,
+            pa: 0,
+            plen: 0,
+            ty: LC_PLAIN,
+            algo: 0,
+            partial_ref: false,
+            origin: Origin::Hole,
+            interlaced: false,
+        })
     }
 
     /// Find the extent that holds the last byte, which is the one that is inline
@@ -513,9 +808,21 @@ impl ZGeometry {
 
     /// The pcluster that holds logical offset `off` (which must be below the
     /// file size).
-    pub(crate) fn map_extent<S: BlockSource>(&self, src: &mut S, off: u64) -> Result<Extent> {
+    pub(crate) fn map_extent<S: BlockSource>(
+        &self,
+        src: &mut S,
+        off: u64,
+        cursor: &mut Cursor,
+    ) -> Result<Extent> {
         if off >= self.size {
             return Err(FoldError::Corrupt("erofs: map offset past the file size"));
+        }
+        if let Some(ix) = &self.ext {
+            let ext = self.map_encoded(src, ix, off, cursor)?;
+            if off < ext.la || off - ext.la >= ext.llen {
+                return Err(FoldError::Corrupt("erofs: offset outside its pcluster"));
+            }
+            return Ok(ext);
         }
         // The whole file, or a tail that starts at lcluster 0 and so is the whole
         // file, is in the packed inode and the index has nothing to say about it.

@@ -161,9 +161,18 @@ fn fragment_images_open_and_read() {
     }
 }
 
-/// Layouts this reader can't read are refused at open.
+/// Metabox is refused at open until it is read; the 48-bit layout, which was
+/// refused here, opens (its reads are in `erofs_48bit.rs`).
 #[test]
 fn unsupported_layouts_are_refused_at_open() {
-    assert!(refused(fixture!("refuse_48bit.erofs")).contains("48-bit"));
     assert!(refused(fixture!("refuse_metabox.erofs")).contains("metabox"));
+    let mut cache = BlockCache::new(0);
+    let nov = NoVerifier;
+    let mut cx = SubstrateCtx {
+        cache: &mut cache,
+        verifier: &nov,
+    };
+    let mut fs = Erofs::open(SliceSource::new(fixture!("refuse_48bit.erofs")), &mut cx).unwrap();
+    let root = fs.root();
+    assert!(!fs.read_dir(root, &mut cx).unwrap().is_empty());
 }
