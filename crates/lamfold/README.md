@@ -141,8 +141,12 @@ last frame. A filesystem pads a compressed block to its own boundary, so
 the caller. What lamfold refuses that C zstd's library accepts: a window over
 128 MiB (the library's one-shot call takes it; its command line refuses it
 without `--long`), the legacy formats v0.2 to v0.7 (magic 0xFD2FB522 to
-0xFD2FB527), and an input with no frame but skippable ones (C decodes it to no
-bytes).
+0xFD2FB527), an input with no frame but skippable ones (C decodes it to no
+bytes), and a frame that declares a content size of 2^64-1. C zstd, library and
+command line alike, uses that value for "no size declared", so it decodes the
+frame whatever it holds. RFC 8878 makes the field the decoded size, so lamfold
+refuses it: As `FoldError::FileTooLarge` against the caller's buffer or cap, like
+any declared size over it.
 
 The evidence is `tests/zstd_frame_checks.rs` and its fixtures, and the
 `zstd_leniency` tool in `fuzz/tools`, which tabulates ruzstd, zrip, C zstd and

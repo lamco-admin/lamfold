@@ -135,6 +135,9 @@ crate keeps its own changelog.
   with ruzstd as well (it refused the block); `decode_stream` already skipped them.
   An input that holds nothing but skippable frames is refused (`zstd_truncated`),
   where C zstd decodes it to no bytes.
+- A zstd frame that declares a content size of 2^64-1 is refused
+  (`FoldError::FileTooLarge`), as any declared size over the caller's buffer or
+  cap is. C zstd reads that value as "no size declared" and decodes the frame.
 - With `codec-zstd-zrip`, a declared window over 128 MiB is refused, as ruzstd
   and C zstd's command line refuse it; zrip alone took up to 2 GiB. A
   skippable frame cut short at the end of a stream is an error rather than
