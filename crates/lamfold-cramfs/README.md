@@ -7,7 +7,7 @@ Reads over a `lamfold::BlockSource` and implements `lamfold::FoldFrontend`.
 cramfs is the small per-page-zlib read-only format for embedded firmware and
 rescue images — compressed like squashfs, but with a far terser structure (a
 12-byte bitfield inode, a flat per-page block index) for where squashfs is too
-heavy. Spec: `the lamfold design spec` §4.
+heavy.
 
 ## Status
 
@@ -18,7 +18,14 @@ heavy. Spec: `the lamfold design spec` §4.
 | **Directory records** (`inode + name` run over the inode size) | ✅ done + tested |
 | **Per-page zlib block index** (u32 end-offsets → substrate `Codec::Zlib`, hole zero-fill) | ✅ done + tested |
 | **Symlinks** via `read_link` (zlib-stored target) | ✅ done + tested |
-| big-endian images, `EXT_BLOCK_POINTERS` extension | rejected `Unsupported` (not mis-read) |
+| big-endian images, `EXT_BLOCK_POINTERS` extension, unknown superblock flags | rejected `Unsupported` (not mis-read) |
+| padded images (`mkfs.cramfs -p`, superblock at byte 512) | not read: `Corrupt("cramfs: bad magic")` |
+
+The superblock has to start at byte 0. An image written with 512 bytes of
+padding for a boot block (`mkfs.cramfs -p`) is refused; the reader doesn't look
+for a second superblock position. Pages are 4 KiB: An image built with another
+block size (`mkfs.cramfs -b`) opens, and reading a file longer than one page
+fails. The superblock's CRC and size aren't verified.
 
 **Complete.** Verified against a **real** `mkcramfs` (cramfs-tools) image,
 cross-checked with `cramfsck`: probe, tree walk, a 300 KB file across 74

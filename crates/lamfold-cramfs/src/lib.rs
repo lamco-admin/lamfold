@@ -13,8 +13,8 @@
 //!
 //! Scope: little-endian classic cramfs — superblock, the 12-byte bitfield inode,
 //! directory records, the per-page zlib block index (with hole/zero-fill), and
-//! symlinks. Big-endian images and the `EXT_BLOCK_POINTERS` extension are
-//! rejected cleanly (`Unsupported`) rather than mis-read.
+//! symlinks. Big-endian images, the `EXT_BLOCK_POINTERS` extension and unknown
+//! superblock flags are rejected cleanly (`Unsupported`) rather than mis-read.
 //!
 //! Derived only from the public format (kernel
 //! `Documentation/filesystems/cramfs.rst` + `cramfs_fs.h`); the GPL-2

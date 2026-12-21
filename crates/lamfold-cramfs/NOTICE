@@ -8,6 +8,12 @@ clean-roomed from the public cramfs format:
       (superblock, 12-byte bitfield inode, directory records, the per-page
        zlib block index)
 
+  The superblock flag values this reader accepts (the low byte, holes 0x100,
+  wrong signature 0x200, shifted root offset 0x400, and the refused
+  EXT_BLOCK_POINTERS 0x800) are taken from the CRAMFS_FLAG_* and
+  CRAMFS_SUPPORTED_FLAGS #define lines of cramfs_fs.h, the public format header
+  named above.
+
 The following GPL implementation was explicitly FENCED OFF — not read, not
 transcribed:
 
