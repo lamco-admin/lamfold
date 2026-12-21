@@ -52,14 +52,15 @@ impl BlockCache {
 
     /// Insert a decompressed block, evicting least-recently-used entries until it
     /// fits. A block larger than the whole cache is simply not retained (returned
-    /// to the caller already; the cache just declines to keep it).
+    /// to the caller already; the cache just declines to keep it). Whatever was
+    /// held under `key` is dropped either way.
     pub fn insert(&mut self, key: u64, data: Vec<u8>) {
-        if self.cap_bytes == 0 || data.len() > self.cap_bytes {
-            return;
-        }
         if let Some(old) = self.entries.remove(&key) {
             self.by_use.remove(&old.last);
             self.cur_bytes -= old.data.len();
+        }
+        if self.cap_bytes == 0 || data.len() > self.cap_bytes {
+            return;
         }
         while self.cur_bytes + data.len() > self.cap_bytes {
             match self.evict_one() {
@@ -123,6 +124,15 @@ mod tests {
         let mut c = BlockCache::new(0);
         c.insert(1, vec![0u8; 10]);
         assert!(c.get(1).is_none());
+        assert_eq!(c.len_bytes(), 0);
+    }
+
+    #[test]
+    fn a_declined_reinsert_drops_the_old_block() {
+        let mut c = BlockCache::new(100);
+        c.insert(1, vec![1u8; 10]);
+        c.insert(1, vec![2u8; 101]);
+        assert!(c.get(1).is_none(), "the replaced block is still served");
         assert_eq!(c.len_bytes(), 0);
     }
 

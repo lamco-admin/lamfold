@@ -35,6 +35,8 @@ crate keeps its own changelog.
 
 ### Fixed
 
+- `BlockCache::insert` of a block too large to keep drops what was held under
+  that key, where it went on serving the old bytes.
 - `BlockCache` eviction is O(log n). It walked every entry to find the oldest,
   so 100,000 inserts of 2 KiB blocks at a 64 MiB cap took 5.4 s. They take
   0.07 s.
