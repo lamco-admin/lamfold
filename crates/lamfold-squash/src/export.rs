@@ -1,4 +1,9 @@
 //! The export table: Each inode number's inode reference, in order.
+//!
+//! Layout: First written without a fetched source, then verified against the
+//! community description (<https://dr-emann.github.io/squashfs/>, "Export
+//! Table") and libsqsh (BSD-2-Clause: `table/export_table.c`). That the blocks
+//! precede their pointers is in neither; it's what mksquashfs writes.
 
 use lamfold::{BlockSource, FoldError, Result};
 

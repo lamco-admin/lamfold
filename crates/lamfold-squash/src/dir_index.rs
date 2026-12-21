@@ -1,5 +1,9 @@
 //! The index an extended directory inode carries over a long listing: For some
 //! of its headers, where the header is and the name of its first entry.
+//!
+//! Layout: <https://dr-emann.github.io/squashfs/>, "Directory Index"; libsqsh
+//! (BSD-2-Clause) `sqsh_data_private.h` and, for what the two offsets are
+//! relative to, `directory/directory_iterator.c`.
 
 use alloc::vec::Vec;
 

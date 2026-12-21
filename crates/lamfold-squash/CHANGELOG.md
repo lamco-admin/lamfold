@@ -47,6 +47,9 @@ All notable changes to lamfold-squash are documented here. The format is based o
 
 ### Fixed
 
+- A data or fragment block's size word with a bit above the stored flag set was
+  read as if the bit weren't there. It's part of the length, so the block is now
+  refused as `Corrupt`.
 - A metadata block read through one table could be served to a read through
   another whose end it runs past, so whether that read failed depended on what
   had been read before it and on the cache size.

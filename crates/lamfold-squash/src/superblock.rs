@@ -1,4 +1,9 @@
 //! The superblock, and what has to hold for the rest of the image to be read.
+//!
+//! Layout: <https://dr-emann.github.io/squashfs/>, "The superblock", "Superblock
+//! Flags" and "Compression Options"; libsqsh (BSD-2-Clause)
+//! `sqsh_data_private.h`. The all-ones absent table is from backhand (MIT OR
+//! Apache-2.0) `v4/squashfs.rs`.
 
 use lamfold::{Codec, FoldError, Result};
 

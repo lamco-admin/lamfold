@@ -251,8 +251,10 @@ impl<S: BlockSource> SquashFs<S> {
     /// Entry `index` of the id table, which the caller has checked against its
     /// length.
     fn id(&mut self, index: u16) -> Result<u32> {
-        // An array of u64 pointers to metadata blocks of 2048 u32 ids each. The
-        // blocks are written before the pointers.
+        // An array of u64 pointers to metadata blocks of 2048 u32 ids each
+        // ("UID/GID Table" in the community description; libsqsh
+        // `table/id_table.c`). The blocks are written before the pointers, as
+        // backhand's writer also has it.
         let group = u64::from(index / 2048);
         let entries = match self.id_pointer {
             Some((g, p)) if g == group => p,
@@ -469,7 +471,8 @@ impl<S: BlockSource> SquashFs<S> {
     /// The stored offset and size word of fragment `index`.
     fn fragment(&mut self, index: u32) -> Result<(u64, u32)> {
         // The fragment table is an array of u64 pointers to metadata blocks of
-        // 16-byte fragment entries (512 per 8 KiB block).
+        // 16-byte fragment entries, 512 per 8 KiB block ("Fragment Table" in the
+        // community description; libsqsh `sqsh_data_private.h`).
         if index >= self.tables.fragment_count {
             return Err(FoldError::Corrupt("squashfs: fragment index out of range"));
         }

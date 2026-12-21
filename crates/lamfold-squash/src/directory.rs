@@ -1,4 +1,8 @@
 //! Walking a directory listing one entry at a time.
+//!
+//! Layout: <https://dr-emann.github.io/squashfs/>, "Directory Table", "Directory
+//! Header" and "Directory Entry"; libsqsh (BSD-2-Clause)
+//! `sqsh_data_private.h`.
 
 use alloc::vec::Vec;
 

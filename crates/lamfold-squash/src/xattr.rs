@@ -3,6 +3,13 @@
 //! An inode holds an index. The id entry at that index says where a list starts
 //! and how many attributes it has. A value is either in the list or, shared
 //! between lists, somewhere else in the same metadata, which the list points to.
+//!
+//! Layout, prefix ids and flag: First written without a fetched source, then
+//! verified against the community description
+//! (<https://dr-emann.github.io/squashfs/>, "Xattr Table") and libsqsh
+//! (BSD-2-Clause: `sqsh_data_private.h`, `xattr/xattr_iterator.c`,
+//! `sqsh_data.h`). The order of the lists, the id blocks and the header is in
+//! neither; it's what mksquashfs writes. The crate's NOTICE has the table.
 
 use alloc::vec::Vec;
 

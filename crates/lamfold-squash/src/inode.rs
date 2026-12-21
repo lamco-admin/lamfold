@@ -1,4 +1,8 @@
 //! Inodes: What one says, without reading anything it only points to.
+//!
+//! Layout: <https://dr-emann.github.io/squashfs/>, "Inode Header" and each inode
+//! type; libsqsh (BSD-2-Clause) `sqsh_data_private.h` and, for the extended
+//! symlink's xattr index, `data/inode_data.c`.
 
 use lamfold::{BlockSource, FoldError, Result};
 

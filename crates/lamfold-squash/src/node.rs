@@ -6,7 +6,8 @@
 
 use lamfold::{FileKind, FoldError, NodeId, Result};
 
-/// An inode reference is a 32-bit block offset and a 16-bit offset in it.
+/// An inode reference is a 32-bit block offset and a 16-bit offset in it
+/// ("Inode References" in the community description).
 pub(crate) const REF_BITS: u32 = 48;
 
 /// What an inode or an entry says it is, as far as the two have to agree.

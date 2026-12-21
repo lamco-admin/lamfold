@@ -3,6 +3,9 @@
 //! Nothing here allocates from a length the image states until the length has
 //! been checked against what the format allows: 8 KiB for a metadata block, the
 //! volume's block size for a data or fragment block.
+//!
+//! Metadata block header: <https://dr-emann.github.io/squashfs/>, "Metadata
+//! Blocks"; libsqsh (BSD-2-Clause) `data/metablock_data.c`.
 
 use alloc::vec::Vec;
 
