@@ -19,6 +19,7 @@ homepage.workspace = true
 documentation = "https://docs.rs/lamfold-erofs"
 include = [
     "src/**/*.rs",
+    "docs/*.md",
     "README.md",
     "CHANGELOG.md",
     "NOTICE",
