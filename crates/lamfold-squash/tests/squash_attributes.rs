@@ -48,7 +48,7 @@ fn letters(mode: u32) -> String {
 /// `YYYY-MM-DD HH:MM` in UTC.
 fn minute(time: u32) -> String {
     let (mut days, secs) = (time / 86_400, time % 86_400);
-    let leap = |y: u32| y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let leap = |y: u32| y.is_multiple_of(4) && (!y.is_multiple_of(100) || y.is_multiple_of(400));
     let mut year = 1970;
     while days >= 365 + u32::from(leap(year)) {
         days -= 365 + u32::from(leap(year));

@@ -67,7 +67,7 @@ impl Listing {
 
     /// The same listing from the header `at` bytes into it, which is stored at
     /// `cursor`.
-    pub(crate) fn from_header(&self, cursor: MetaCursor, at: u64) -> Self {
+    pub(crate) fn resumed_at(&self, cursor: MetaCursor, at: u64) -> Self {
         Self {
             cursor,
             len: self.len,

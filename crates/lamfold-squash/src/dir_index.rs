@@ -100,7 +100,7 @@ pub(crate) fn start<S: BlockSource>(
         if cursor.block.checked_sub(table) != Some(point.block) {
             return Ok(Start::Unusable);
         }
-        Ok(Start::At(listing.from_header(cursor, point.at), point.name))
+        Ok(Start::At(listing.resumed_at(cursor, point.at), point.name))
     });
     match found {
         Err(FoldError::Corrupt(_)) => Ok(Start::Unusable),
