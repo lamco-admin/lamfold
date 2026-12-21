@@ -9,14 +9,22 @@ use lamfold::{
 use lamfold_cpio::Cpio;
 
 const PLAIN: &[u8] = include_bytes!("fixtures/chain_plain.cpio");
+// Each archive needs its codec's feature, so a build with one codec off, or
+// with none, still runs the rest.
 const COMPRESSED: &[(&str, &[u8])] = &[
+    #[cfg(feature = "gzip")]
     ("gzip", include_bytes!("fixtures/chain_gzip.cpio")),
+    #[cfg(feature = "zstd")]
     ("zstd", include_bytes!("fixtures/chain_zstd.cpio")),
+    #[cfg(feature = "xz")]
     ("xz", include_bytes!("fixtures/chain_xz.cpio")),
+    #[cfg(feature = "xz")]
     ("lzma", include_bytes!("fixtures/chain_lzma.cpio")),
+    #[cfg(feature = "lz4")]
     ("lz4", include_bytes!("fixtures/chain_lz4.cpio")),
 ];
 const BZIP2: &[u8] = include_bytes!("fixtures/chain_bzip2.cpio");
+#[cfg(feature = "gzip")]
 const NESTED: &[u8] = include_bytes!("fixtures/nested_gzip.cpio");
 
 fn with_fs<T>(
@@ -140,6 +148,7 @@ fn a_bzip2_archive_is_refused() {
 }
 
 /// The kernel doesn't decompress inside a decompressed member.
+#[cfg(feature = "gzip")]
 #[test]
 fn compression_inside_compression_is_refused() {
     assert!(matches!(

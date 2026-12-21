@@ -10,10 +10,13 @@
 //! `comp.payload` is the ground truth: the reader's decode must reproduce it
 //! byte-for-byte.
 
-use lamfold::{BlockCache, FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+#[cfg(feature = "lz4")]
+use lamfold::FileKind;
+use lamfold::{BlockCache, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 
 const IMG: &[u8] = include_bytes!("fixtures/comp.erofs");
+#[cfg(feature = "lz4")]
 const PAYLOAD: &[u8] = include_bytes!("fixtures/comp.payload");
 
 fn open() -> (Erofs<SliceSource<'static>>, BlockCache, NoVerifier) {
@@ -27,6 +30,7 @@ fn open() -> (Erofs<SliceSource<'static>>, BlockCache, NoVerifier) {
     (fs, cache, nov)
 }
 
+#[cfg(feature = "lz4")]
 #[test]
 fn full_decode_matches_source_byte_for_byte() {
     let (mut fs, mut cache, nov) = open();
@@ -59,6 +63,7 @@ fn full_decode_matches_source_byte_for_byte() {
     assert_eq!(fs.read_at(comp, md.size, &mut buf, &mut cx).unwrap(), 0);
 }
 
+#[cfg(feature = "lz4")]
 #[test]
 fn partial_reads_straddling_pclusters_match() {
     let (mut fs, mut cache, nov) = open();

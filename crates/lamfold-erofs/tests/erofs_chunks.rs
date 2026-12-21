@@ -74,6 +74,7 @@ fn compression_configs_follow_extension_slots() {
 
 /// A full-index pcluster carrying Linux 7.2's hole bit is refused, not
 /// decoded as if it held data.
+#[cfg(feature = "lz4")]
 #[test]
 fn hole_pclusters_are_refused() {
     let img = include_bytes!("fixtures/hole_full.erofs");

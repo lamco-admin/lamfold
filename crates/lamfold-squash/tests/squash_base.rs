@@ -9,11 +9,14 @@
 //! exercises multi-block data reassembly. Both go through the substrate gzip
 //! codec for every compressed metadata + data block.
 
-use lamfold::{BlockCache, FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+#[cfg(feature = "gzip")]
+use lamfold::{BlockCache, FileKind, NoVerifier, SubstrateCtx};
+use lamfold::{FoldFrontend, SliceSource};
 use lamfold_squash::SquashFs;
 
 const IMG: &[u8] = include_bytes!("fixtures/gzip.sqfs");
 
+#[cfg(feature = "gzip")]
 fn ctx() -> (BlockCache, NoVerifier) {
     (BlockCache::new(0), NoVerifier)
 }
@@ -31,6 +34,7 @@ fn probe_rejects_non_squashfs() {
     assert!(!SquashFs::probe(&mut src).unwrap());
 }
 
+#[cfg(feature = "gzip")]
 #[test]
 fn walks_tree_and_reads_fragment_and_block_files() {
     let (mut cache, nov) = ctx();

@@ -1,6 +1,9 @@
 //! Per-block reads, from `fixtures/regenerate-large.sh` (mksquashfs, zstd):
 //! lamfold-squash 0.1.0 decoded the whole file on every `read_at` and so
 //! refused any file over the 512 MiB whole-file cap.
+//!
+//! The image is zstd-compressed, so the test needs the `zstd` feature.
+#![cfg(feature = "zstd")]
 
 use lamfold::{BlockCache, FoldFrontend, NoVerifier, NodeId, SliceSource, SubstrateCtx};
 use lamfold_squash::SquashFs;

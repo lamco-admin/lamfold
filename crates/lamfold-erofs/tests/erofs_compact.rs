@@ -16,12 +16,30 @@
 use lamfold::{BlockCache, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 
+#[cfg(any(
+    feature = "lz4",
+    feature = "deflate",
+    feature = "zstd",
+    feature = "lzma"
+))]
 const PAYLOAD: &[u8] = include_bytes!("fixtures/comp_multi.payload");
 
+#[cfg(any(
+    feature = "lz4",
+    feature = "deflate",
+    feature = "zstd",
+    feature = "lzma"
+))]
 fn decode_whole(img: &'static [u8]) {
     decode_against(img, PAYLOAD);
 }
 
+#[cfg(any(
+    feature = "lz4",
+    feature = "deflate",
+    feature = "zstd",
+    feature = "lzma"
+))]
 fn decode_against(img: &'static [u8], payload: &[u8]) {
     let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
@@ -61,6 +79,7 @@ fn decode_against(img: &'static [u8], payload: &[u8]) {
 /// The compact (datalayout 3) **index** itself, isolated from a novel codec:
 /// lz4 over the validated decode engine but through the bit-packed index (advise
 /// `0x0001`, non-big-pcluster). A failure here localizes to the index unpack.
+#[cfg(feature = "lz4")]
 #[test]
 fn compact_lz4_index_decodes() {
     decode_whole(include_bytes!("fixtures/comp_lz4.erofs"));
@@ -88,6 +107,7 @@ fn compact_microlzma_big_pcluster_decodes() {
 /// its block (leading zero pad), not left-aligned. Decoding from block offset 0
 /// fails on the zero pad; the reader must find the true stream start. (mkfs emits
 /// this for short/partial lz4 pclusters.)
+#[cfg(feature = "lz4")]
 #[test]
 fn compact_lz4_right_aligned_stream_decodes() {
     decode_against(
