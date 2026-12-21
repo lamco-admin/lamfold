@@ -7,8 +7,9 @@
 //! offsets the input chooses, once with the default caches and once with none.
 //! The two have to agree on every result, and in a sorted listing a lookup has
 //! to find the node the listing gave, through the directory index where there is
-//! one. Owners and times are read, and the volume is mounted again behind a few
-//! bytes through `open_at`.
+//! one. Owners, times and xattrs are read, nodes are asked for by inode number
+//! through the export table, and the volume is mounted again behind a few bytes
+//! through `open_at`.
 
 #![no_main]
 
@@ -18,6 +19,29 @@ use libfuzzer_sys::fuzz_target;
 
 const MAX_NODES: usize = 256;
 const MAX_READ: usize = 48 * 1024;
+
+/// Both mounts have to agree, and a node that comes back has to have the number
+/// asked for.
+fn by_number(a: &mut SquashFs<SliceSource<'_>>, b: &mut SquashFs<SliceSource<'_>>, number: u32) {
+    let found = a.node_by_inode_number(number);
+    assert_eq!(
+        format!("{found:?}"),
+        format!("{:?}", b.node_by_inode_number(number))
+    );
+    if let Ok(node) = found {
+        assert_eq!(
+            a.attributes(node)
+                .map(|x| x.inode_number)
+                .ok()
+                .unwrap_or(number),
+            number
+        );
+        assert_eq!(
+            format!("{:?}", a.xattrs(node)),
+            format!("{:?}", b.xattrs(node))
+        );
+    }
+}
 
 fuzz_target!(|data: &[u8]| {
     // The whole input is the image, and its tail also steers the reads: Bytes
@@ -56,6 +80,17 @@ fuzz_target!(|data: &[u8]| {
     let root = moved.root();
     let listed = moved.read_dir(root, cx);
     assert_eq!(format!("{listed:?}"), format!("{:?}", a.read_dir(root, cx)));
+
+    // Numbers the input chooses, small ones included.
+    let top = a.root();
+    assert_eq!(
+        format!("{:?}", a.xattrs(top)),
+        format!("{:?}", b.xattrs(top))
+    );
+    let chosen = u32::from_le_bytes(control[4..8].try_into().unwrap());
+    for number in (0..8).chain([chosen, chosen % 4096]) {
+        by_number(&mut a, &mut b, number);
+    }
 
     let mut dirs = vec![a.root()];
     let mut nodes = 0;
@@ -97,7 +132,15 @@ fuzz_target!(|data: &[u8]| {
                 }
             }
             let owner = a.attributes(entry.node);
-            assert_eq!(format!("{owner:?}"), format!("{:?}", b.attributes(entry.node)));
+            assert_eq!(
+                format!("{owner:?}"),
+                format!("{:?}", b.attributes(entry.node))
+            );
+            let xattrs = a.xattrs(entry.node);
+            assert_eq!(format!("{xattrs:?}"), format!("{:?}", b.xattrs(entry.node)));
+            if let Ok(owner) = owner {
+                by_number(&mut a, &mut b, owner.inode_number);
+            }
             let md = a.metadata(entry.node, cx);
             assert_eq!(
                 format!("{md:?}"),

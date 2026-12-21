@@ -28,6 +28,17 @@ os.makedirs(t + "/indexed")
 for i in range(1500):
     put("indexed/n%05d" % i, b"")
 os.symlink("d/e/tail", t + "/link")
+with open(os.path.dirname(t) + "/xattrs", "w") as f:
+    # Repeated values are stored once and referred to.
+    for i in range(40):
+        f.write("many/f%03d x user.same=%s\n" % (i, "v" * 200))
+        f.write("many/f%03d x trusted.n=%d\n" % (i, i))
+    for i in range(60):
+        f.write("small x user.k%02d=%s\n" % (i, "w" * i + "w"))
+    f.write("d x security.big=%s\n" % ("b" * 9000))
+    f.write("link x security.a=1\n")
+with open(os.path.dirname(t) + "/xattrs-small", "w") as f:
+    f.write("small x user.a=1\nd x user.a=1\nlink x trusted.b=22\n")
 os.link(t + "/small", t + "/d/again")
 PY
 for target in fuzz_squash_walk fuzz_squash_read; do
@@ -53,3 +64,7 @@ build big-blocks -comp gzip -b 131072
 build inodes -b 4096 -noI -noD -noF -noId \
     -p 'chr c 600 1 2 1 3' -p 'chr x security.a=1' -p 'fifo i 600 3 4 f' \
     -p 'blk b 600 5 6 8 1' -p 'sock i 600 7 8 s'
+build xattrs -b 4096 -pf "$work/xattrs"
+build xattrs-stored -b 4096 -noX -noI -pf "$work/xattrs"
+build xattrs-small -b 4096 -noX -pf "$work/xattrs-small"
+build no-exports -b 4096 -no-exports
