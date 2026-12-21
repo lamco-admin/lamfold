@@ -9,7 +9,7 @@ lacks: every level from 1 to 19 for small inputs of each kind, with and without
 the checksum, with and without the content size, and inputs of 2 and 5 MiB at
 levels 3 and 19.
 """
-import struct, subprocess, sys
+import os, struct, subprocess, sys, tempfile
 
 WORDS = [b"lamfold", b"boot", b"kernel", b"initrd", b"squashfs", b"erofs", b"verity", b"zstd"]
 
@@ -41,8 +41,11 @@ def plain(kind, n):
 
 def zstd(data, *args, via_file=False):
     if via_file:
-        open("/var/tmp/zfc/zx-in.bin", "wb").write(data)
-        return subprocess.check_output(["zstd", "-q", "-c", *args, "/var/tmp/zfc/zx-in.bin"])
+        with tempfile.TemporaryDirectory() as scratch:
+            path = os.path.join(scratch, "input.bin")
+            with open(path, "wb") as f:
+                f.write(data)
+            return subprocess.check_output(["zstd", "-q", "-c", *args, path])
     return subprocess.run(["zstd", "-q", "-c", *args], input=data, stdout=subprocess.PIPE, check=True).stdout
 
 records = []

@@ -8,7 +8,7 @@ frame. The plaintext is never stored: tests/zstd_differential.rs makes it again
 from (kind, plain_len) with `plain()`, which must stay in step with the
 function here. Kinds: 0 text, 1 pseudo-random, 2 zeros, 3 mixed.
 """
-import struct, subprocess, sys
+import os, struct, subprocess, sys, tempfile
 
 WORDS = [b"lamfold", b"boot", b"kernel", b"initrd", b"squashfs", b"erofs", b"verity", b"zstd"]
 
@@ -41,8 +41,11 @@ def plain(kind, n):
 
 def zstd(data, *args, via_file=False):
     if via_file:
-        open("/var/tmp/lamfold-feat/zc-in.bin", "wb").write(data)
-        return subprocess.check_output(["zstd", "-q", "-c", *args, "/var/tmp/lamfold-feat/zc-in.bin"])
+        with tempfile.TemporaryDirectory() as scratch:
+            path = os.path.join(scratch, "input.bin")
+            with open(path, "wb") as f:
+                f.write(data)
+            return subprocess.check_output(["zstd", "-q", "-c", *args, path])
     return subprocess.run(["zstd", "-q", "-c", *args], input=data, stdout=subprocess.PIPE, check=True).stdout
 
 records = []
