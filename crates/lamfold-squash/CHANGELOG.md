@@ -18,6 +18,8 @@ All notable changes to lamfold-squash are documented here. The format is based o
   `trusted.` and `security.`, with inline and shared values.
   `ReadPolicy::max_xattrs` (4096) and `ReadPolicy::max_xattr_bytes` (1 MiB)
   bound one call, and a value over 65,536 bytes is `FileTooLarge`.
+- `SquashFs::node_by_inode_number` and `Attributes::inode_number`: Look a node
+  up by its inode number through the export table.
 - `OffsetSource` and `SquashFs::open_at`: Mount an image that starts at a byte
   offset of a larger source, as an AppImage's does.
 - Tests against `mksquashfs` images for lz4, lz4hc, lzo, zstd levels, each xz

@@ -57,6 +57,7 @@ pub(crate) struct Head {
     pub(crate) uid: u16,
     pub(crate) gid: u16,
     pub(crate) mtime: u32,
+    pub(crate) number: u32,
 }
 
 /// The `st_mode` type bits an inode type stands for.
@@ -96,6 +97,7 @@ pub(crate) fn read_inode<S: BlockSource>(
         uid: le_u16(&head, 4)?,
         gid: le_u16(&head, 6)?,
         mtime: le_u32(&head, 8)?,
+        number: le_u32(&head, 12)?,
     };
     if head.uid >= ids || head.gid >= ids {
         return Err(FoldError::Corrupt("squashfs: owner index out of range"));

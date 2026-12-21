@@ -10,4 +10,8 @@ pub struct Attributes {
     pub gid: u32,
     /// Seconds since the Unix epoch.
     pub mtime: u32,
+    /// The inode number, which hard links share.
+    /// [`SquashFs::node_by_inode_number`](crate::SquashFs::node_by_inode_number)
+    /// takes it back to the node.
+    pub inode_number: u32,
 }

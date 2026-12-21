@@ -21,6 +21,7 @@ use crate::block_map::{BlockMaps, Position};
 use crate::decoded::{DecodedBlocks, Kind, MetaCursor, SIZE_MASK};
 use crate::dir_index::{self, Start};
 use crate::directory::{Entry, Listing};
+use crate::export;
 use crate::fields::{le_u32, le_u64};
 use crate::inode::{read_inode, Body, Inode, XattrIndex, NO_FRAGMENT, NO_XATTR};
 use crate::node::Class;
@@ -38,6 +39,8 @@ struct Tables {
     ids: u16,
     id_table: u64,
     xattrs: u64,
+    export: u64,
+    inode_count: u32,
     /// `bytes_used`: Nothing of the file system is stored past it.
     end: u64,
 }
@@ -128,6 +131,8 @@ impl<S: BlockSource> SquashFs<S> {
                 ids: sb.ids,
                 id_table: sb.id_table,
                 xattrs: sb.xattr_table,
+                export: sb.export_table,
+                inode_count: sb.inode_count,
                 end: sb.bytes_used,
             },
             policy,
@@ -164,7 +169,42 @@ impl<S: BlockSource> SquashFs<S> {
             uid: self.id(head.uid)?,
             gid: self.id(head.gid)?,
             mtime: head.mtime,
+            inode_number: head.number,
         })
+    }
+
+    /// The node with inode number `number`, through the export table that lets
+    /// a volume be served over NFS.
+    ///
+    /// A number that's 0 or past the volume's inode count is `NotFound`. An
+    /// image made without the table (`mksquashfs -no-exports`) is
+    /// `Unsupported`. An entry that leads to an inode with another number is
+    /// `Corrupt`.
+    pub fn node_by_inode_number(&mut self, number: u32) -> Result<NodeId> {
+        if self.tables.export == NO_TABLE {
+            return Err(FoldError::Unsupported(
+                "squashfs: the image has no export table",
+            ));
+        }
+        if number == 0 || number > self.tables.inode_count {
+            return Err(FoldError::NotFound);
+        }
+        let inode_ref = export::inode_ref(
+            &mut self.blocks,
+            self.tables.export,
+            self.tables.end,
+            number,
+        )?;
+        if inode_ref >> 16 >= self.tables.directories - self.tables.inodes {
+            return Err(FoldError::Corrupt("squashfs: inode reference out of range"));
+        }
+        let inode = self.inode_at(inode_ref)?;
+        if inode.head.number != number {
+            return Err(FoldError::Corrupt(
+                "squashfs: export table entry leads to another inode",
+            ));
+        }
+        Ok(inode.class.node(inode_ref))
     }
 
     /// `node`'s extended attributes, in the order the image stores them. Each

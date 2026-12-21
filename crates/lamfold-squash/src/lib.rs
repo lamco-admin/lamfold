@@ -13,7 +13,7 @@
 //! listings, data blocks, fragments).
 //!
 //! Scope: The read path for basic and extended inodes, directory listings, data
-//! blocks, sparse blocks, fragments and extended attributes.
+//! blocks, sparse blocks, fragments, extended attributes and the export table.
 //!
 //! Blocks are decoded when a request first needs them and kept in caches bounded
 //! by bytes; [`ReadPolicy`] sets the bounds.
@@ -33,6 +33,7 @@ mod block_map;
 mod decoded;
 mod dir_index;
 mod directory;
+mod export;
 mod fields;
 mod inode;
 mod node;

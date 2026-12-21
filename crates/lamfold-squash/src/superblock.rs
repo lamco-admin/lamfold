@@ -31,6 +31,10 @@ pub(crate) struct Superblock {
     pub(crate) id_table: u64,
     /// Where the xattr id table's header is, or [`NO_TABLE`].
     pub(crate) xattr_table: u64,
+    /// How many inodes there are, numbered from 1.
+    pub(crate) inode_count: u32,
+    /// Where the export table's pointers start, or [`NO_TABLE`].
+    pub(crate) export_table: u64,
     /// Whether an xz options block has to be checked.
     pub(crate) has_xz_options: bool,
 }
@@ -139,6 +143,8 @@ impl Superblock {
             ids,
             id_table,
             xattr_table: le_u64(sb, 56)?,
+            inode_count: le_u32(sb, 4)?,
+            export_table: le_u64(sb, 88)?,
             has_xz_options: codec == Codec::Xz && le_u16(sb, 24)? & HAS_OPTIONS != 0,
         })
     }

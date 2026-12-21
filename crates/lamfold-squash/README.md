@@ -32,7 +32,7 @@ Spec: `the lamfold design spec` §4.
 | Hard links as one node; devices, fifos and sockets as `FileKind::Other`, told apart by `mode` | Read |
 | The directory index of a long listing, which `lookup` uses | Read |
 | Extended attributes (`user.`, `trusted.`, `security.`), inline and shared values, from `SquashFs::xattrs` | Read |
-| The export table | Not used |
+| The export table: A node from its inode number, `SquashFs::node_by_inode_number` | Read |
 
 Legacy `lzma1` (id 2) and every version but 4.0 are refused with `Unsupported`.
 A superblock that contradicts itself or points outside the file system is
@@ -91,6 +91,14 @@ A name is at most 255 bytes and a value at most 65,536, Linux's limits, and
 type other than the three prefixes is `Unsupported`. A value the image shares
 between lists is followed one step: What it points to is read as bytes, never as
 another reference.
+
+## Inode numbers
+
+`Attributes::inode_number` is a node's number, which hard links share.
+`node_by_inode_number` takes one back to its node through the export table,
+which `mksquashfs` writes unless given `-no-exports`; without the table the call
+is `Unsupported`. The entry is checked against the number of the inode it leads
+to. A node found this way is the same one a listing gives.
 
 ## Memory and limits
 

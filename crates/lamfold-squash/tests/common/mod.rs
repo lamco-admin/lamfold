@@ -63,6 +63,10 @@ pub struct Image {
     /// The xattr lists and shared values, and (reference, count) of each id.
     pub xattr_lists: Vec<u8>,
     pub xattr_ids: Vec<(u64, u32)>,
+    /// The export table's references, for inode numbers from 1.
+    pub exports: Vec<u64>,
+    /// The id table.
+    pub ids: Vec<u32>,
 }
 
 /// Where the metadata block holding logical byte `at` starts, relative to its
@@ -88,6 +92,8 @@ impl Image {
             frags: Vec::new(),
             xattr_lists: Vec::new(),
             xattr_ids: Vec::new(),
+            exports: Vec::new(),
+            ids: vec![0],
         }
     }
 
@@ -257,6 +263,13 @@ impl Image {
         self.inode(&b)
     }
 
+    /// Give the inode at `inode_ref` the number `number`.
+    pub fn number(&mut self, inode_ref: u64, number: u32) {
+        let block = (inode_ref >> 16) as usize / (META + 2);
+        let at = block * META + (inode_ref & 0xFFFF) as usize + 12;
+        self.inodes[at..at + 4].copy_from_slice(&number.to_le_bytes());
+    }
+
     /// Append `bytes` to the xattr lists and return the reference to them.
     pub fn xattr_bytes(&mut self, bytes: &[u8]) -> u64 {
         let at = self.xattr_lists.len();
@@ -300,10 +313,30 @@ impl Image {
             img.extend(p.to_le_bytes());
         }
 
-        let id_block = img.len() as u64;
-        meta_table(&mut img, &0u32.to_le_bytes());
+        let mut export_table = u64::MAX;
+        if !self.exports.is_empty() {
+            let mut pointers = Vec::new();
+            for chunk in self.exports.chunks(1024) {
+                pointers.push(img.len() as u64);
+                let table: Vec<u8> = chunk.iter().flat_map(|r| r.to_le_bytes()).collect();
+                meta_table(&mut img, &table);
+            }
+            export_table = img.len() as u64;
+            for p in pointers {
+                img.extend(p.to_le_bytes());
+            }
+        }
+
+        let mut pointers = Vec::new();
+        for chunk in self.ids.chunks(2048) {
+            pointers.push(img.len() as u64);
+            let table: Vec<u8> = chunk.iter().flat_map(|id| id.to_le_bytes()).collect();
+            meta_table(&mut img, &table);
+        }
         let id_start = img.len() as u64;
-        img.extend(id_block.to_le_bytes());
+        for p in pointers {
+            img.extend(p.to_le_bytes());
+        }
 
         let mut xattr_table = u64::MAX;
         if !self.xattr_ids.is_empty() {
@@ -332,14 +365,15 @@ impl Image {
         let used = img.len() as u64;
         let mut sb = Vec::new();
         sb.extend(0x7371_7368u32.to_le_bytes());
-        sb.extend(1u32.to_le_bytes()); // inode count
+        let inodes = u32::try_from(self.exports.len()).unwrap().max(1);
+        sb.extend(inodes.to_le_bytes());
         sb.extend(0u32.to_le_bytes()); // mtime
         sb.extend(self.block_size.to_le_bytes());
         sb.extend(u32::try_from(self.frags.len()).unwrap().to_le_bytes());
         sb.extend(1u16.to_le_bytes()); // gzip
         sb.extend((self.block_size.trailing_zeros() as u16).to_le_bytes());
         sb.extend(0u16.to_le_bytes()); // flags
-        sb.extend(1u16.to_le_bytes()); // id count
+        sb.extend(u16::try_from(self.ids.len()).unwrap().to_le_bytes());
         sb.extend(4u16.to_le_bytes());
         sb.extend(0u16.to_le_bytes());
         for v in [
@@ -350,7 +384,7 @@ impl Image {
             inode_start,
             dir_start,
             frag_start,
-            u64::MAX,
+            export_table,
         ] {
             sb.extend(v.to_le_bytes());
         }
