@@ -141,3 +141,17 @@ fn an_owner_index_is_below_the_id_count() {
         );
     }
 }
+
+/// A block's size word is its stored length with one flag, bit 24. Any higher
+/// bit is part of the length, so it states more than a block can hold.
+#[test]
+fn a_size_word_is_all_length_but_for_the_stored_flag() {
+    for high in [1u32 << 25, 1 << 31] {
+        let mut img = Image::new();
+        let at = img.data(b"abc");
+        let file = img.file_inode(3, at, (NO_FRAG, 0), &[high | STORED | 3]);
+        let root = img.dir(&[entry("f", file, FILE)]);
+        let got = read(&img.finish(root));
+        assert!(matches!(got, Err(FoldError::Corrupt(_))), "{got:?}");
+    }
+}

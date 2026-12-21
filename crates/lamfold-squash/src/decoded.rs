@@ -14,8 +14,11 @@ use crate::superblock::{max_dictionary, Superblock};
 
 /// Most bytes a metadata block holds once decoded.
 pub(crate) const META_MAX: usize = 8192;
+/// A data or fragment block's size word: One flag, and the stored length in
+/// every other bit ("Datablocks and Fragments" in the community description;
+/// libsqsh `common/include/sqsh_common_private.h`).
 pub(crate) const SIZE_UNCOMPRESSED: u32 = 1 << 24;
-pub(crate) const SIZE_MASK: u32 = 0x00FF_FFFF;
+pub(crate) const SIZE_MASK: u32 = !SIZE_UNCOMPRESSED;
 
 /// A position in a metadata table: A block, an offset inside its decoded bytes,
 /// and where the table ends in the image.
