@@ -9,6 +9,13 @@
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct ReadPolicy {
+    /// Whether compressed files may be read. `false` makes every read of a
+    /// compressed file fail with `Unsupported`; uncompressed files, directories and
+    /// symlinks are unaffected.
+    pub allow_compressed: bool,
+    /// The algorithms a compressed file may use. A pcluster that uses another
+    /// fails with `Unsupported`.
+    pub allowed_algorithms: AlgorithmSet,
     /// Bytes of decoded pclusters kept for later reads. See
     /// [`ReadPolicy::with_cache_bytes`].
     pub cache_bytes: usize,
@@ -18,6 +25,75 @@ pub struct ReadPolicy {
     /// Most entries one directory listing may return. A listing beyond it fails
     /// with `FileTooLarge`.
     pub max_dir_entries: usize,
+}
+
+/// A compression algorithm EROFS can use for a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CompressionAlgorithm {
+    Lz4,
+    /// MicroLZMA, the LZMA1 stream without a container.
+    Lzma,
+    /// Raw DEFLATE.
+    Deflate,
+    Zstd,
+}
+
+impl CompressionAlgorithm {
+    const fn bit(self) -> u8 {
+        match self {
+            Self::Lz4 => 1,
+            Self::Lzma => 2,
+            Self::Deflate => 4,
+            Self::Zstd => 8,
+        }
+    }
+
+    /// The algorithm a pcluster's head nibble (`h_algorithmtype`) names.
+    pub(crate) fn from_nibble(n: u8) -> Option<Self> {
+        match n {
+            0 => Some(Self::Lz4),
+            1 => Some(Self::Lzma),
+            2 => Some(Self::Deflate),
+            3 => Some(Self::Zstd),
+            _ => None,
+        }
+    }
+}
+
+/// A set of [`CompressionAlgorithm`]s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AlgorithmSet(u8);
+
+impl AlgorithmSet {
+    /// Every algorithm.
+    #[must_use]
+    pub const fn all() -> Self {
+        Self(0x0f)
+    }
+
+    /// No algorithm.
+    #[must_use]
+    pub const fn none() -> Self {
+        Self(0)
+    }
+
+    /// This set and `alg`.
+    #[must_use]
+    pub const fn with(self, alg: CompressionAlgorithm) -> Self {
+        Self(self.0 | alg.bit())
+    }
+
+    /// This set without `alg`.
+    #[must_use]
+    pub const fn without(self, alg: CompressionAlgorithm) -> Self {
+        Self(self.0 & !alg.bit())
+    }
+
+    #[must_use]
+    pub const fn contains(self, alg: CompressionAlgorithm) -> bool {
+        self.0 & alg.bit() != 0
+    }
 }
 
 /// Default for [`ReadPolicy::cache_bytes`]: 8 MiB, room for several
@@ -33,6 +109,8 @@ pub const DEFAULT_MAX_DIR_ENTRIES: usize = 1 << 20;
 impl Default for ReadPolicy {
     fn default() -> Self {
         Self {
+            allow_compressed: true,
+            allowed_algorithms: AlgorithmSet::all(),
             cache_bytes: DEFAULT_CACHE_BYTES,
             max_decoded_bytes_per_call: u64::MAX,
             max_dir_entries: DEFAULT_MAX_DIR_ENTRIES,
@@ -64,6 +142,20 @@ impl ReadPolicy {
     #[must_use]
     pub fn with_max_dir_entries(mut self, entries: usize) -> Self {
         self.max_dir_entries = entries;
+        self
+    }
+
+    /// Allow or refuse every compressed file.
+    #[must_use]
+    pub fn with_allow_compressed(mut self, allow: bool) -> Self {
+        self.allow_compressed = allow;
+        self
+    }
+
+    /// Allow only these algorithms.
+    #[must_use]
+    pub fn with_allowed_algorithms(mut self, algorithms: AlgorithmSet) -> Self {
+        self.allowed_algorithms = algorithms;
         self
     }
 }

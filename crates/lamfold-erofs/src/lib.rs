@@ -55,5 +55,7 @@ mod xattr;
 mod zmap;
 
 pub use erofs::Erofs;
-pub use policy::{ReadPolicy, DEFAULT_CACHE_BYTES};
+pub use policy::{
+    AlgorithmSet, CompressionAlgorithm, ReadPolicy, DEFAULT_CACHE_BYTES, DEFAULT_MAX_DIR_ENTRIES,
+};
 pub use xattr::ExternalData;

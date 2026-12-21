@@ -20,9 +20,9 @@ use lamfold::{
 use crate::crc32c;
 use crate::extent_cache::ExtentCache;
 use crate::pcluster::{decode_extent, zeroed_buffer, DecodeContext};
-use crate::policy::ReadPolicy;
+use crate::policy::{CompressionAlgorithm, ReadPolicy};
 use crate::xattr::{find_external_data, ExternalData, InlineXattrs, XattrAreas};
-use crate::zmap::ZGeometry;
+use crate::zmap::{ZGeometry, LC_PLAIN};
 
 const SUPER_OFFSET: u64 = 1024;
 const MAGIC: u32 = 0xE0F5_E1E2;
@@ -417,6 +417,11 @@ impl<S: BlockSource> Erofs<S> {
     /// Each pcluster that overlaps the range is decoded once (or found in the
     /// cache), copied from, and left to the cache's eviction.
     fn read_compressed(&mut self, nid: u64, off: u64, end: u64, buf: &mut [u8]) -> Result<()> {
+        if !self.policy.allow_compressed {
+            return Err(FoldError::Unsupported(
+                "erofs: compressed data refused by the read policy",
+            ));
+        }
         let geo = self.z_geometry(nid)?;
         let mut p = off;
         while p < end {
@@ -451,6 +456,15 @@ impl<S: BlockSource> Erofs<S> {
     /// actually holds.
     fn decode_pcluster_into_cache(&mut self, nid: u64, geo: &ZGeometry, p: u64) -> Result<()> {
         let ext = geo.map_extent(&mut self.src, p)?;
+        if ext.ty != LC_PLAIN {
+            let allowed = CompressionAlgorithm::from_nibble(ext.algo)
+                .is_none_or(|alg| self.policy.allowed_algorithms.contains(alg));
+            if !allowed {
+                return Err(FoldError::Unsupported(
+                    "erofs: compression algorithm refused by the read policy",
+                ));
+            }
+        }
         self.decoded_in_call = self.decoded_in_call.saturating_add(ext.llen);
         if self.decoded_in_call > self.policy.max_decoded_bytes_per_call {
             return Err(FoldError::FileTooLarge {
@@ -631,6 +645,8 @@ impl<S: BlockSource> Erofs<S> {
 
     /// Change the limits; a smaller cache cap takes effect at once.
     pub fn set_read_policy(&mut self, policy: ReadPolicy) {
+        // Pclusters decoded under the old policy mustn't outlive a tighter one.
+        self.extents.clear();
         self.extents.set_cap(policy.cache_bytes);
         self.policy = policy;
     }

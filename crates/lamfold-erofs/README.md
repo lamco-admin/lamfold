@@ -51,6 +51,26 @@ in 0.1.1), files whose inline xattrs put the index on a 32-byte boundary, and
 smaller blocks. The committed fixtures and the script that builds them are in
 `tests/fixtures/`.
 
+## Limits for untrusted media
+
+`Erofs::open_with_policy(source, ReadPolicy)` sets what a volume may spend. The
+defaults accept every image the crate reads; a boot path on a small heap or one
+that mounts media it doesn't trust tightens them: switch compressed files off,
+allow only the algorithms it needs, shrink the decoded-pcluster cache, and cap
+the bytes one call may decode and the entries one listing may return.
+
+```rust
+use lamfold_erofs::{AlgorithmSet, CompressionAlgorithm, Erofs, ReadPolicy};
+
+let policy = ReadPolicy::default()
+    .with_allowed_algorithms(AlgorithmSet::none().with(CompressionAlgorithm::Lz4))
+    .with_cache_bytes(2 << 20)
+    .with_max_decoded_bytes_per_call(64 << 20);
+# fn mount(src: lamfold::SliceSource<'_>, policy: ReadPolicy) -> lamfold::Result<()> {
+let fs = Erofs::open_with_policy(src, policy)?;
+# let _ = fs; Ok(()) }
+```
+
 ## Installation
 
 ```sh

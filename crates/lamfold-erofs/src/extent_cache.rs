@@ -32,6 +32,12 @@ impl ExtentCache {
         }
     }
 
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.order.clear();
+        self.used = 0;
+    }
+
     pub(crate) fn set_cap(&mut self, cap: usize) {
         self.cap = cap;
         self.evict();

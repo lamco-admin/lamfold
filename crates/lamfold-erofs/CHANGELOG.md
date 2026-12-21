@@ -97,10 +97,22 @@ All notable changes to lamfold-erofs are documented here. The format is based on
   and the README said mkfs writes them only for chunks on a blob device, which
   was wrong. The device id is masked to zero as in erofs-utils (volumes with
   extra devices are still refused at open); 48-bit chunk indexes stay refused.
-- `ReadPolicy`, with `cache_bytes` (default 8 MiB: the decoded-pcluster cache,
-  which always keeps the pcluster being read) and `max_decoded_bytes_per_call`
-  (default unlimited), and `Erofs::open_with_policy`, `read_policy` and
-  `set_read_policy`. `FoldFrontend::open` uses the defaults.
+- **`ReadPolicy`**, the switches for what a volume may spend, with defaults that
+  accept every image 0.1.3 read. `Erofs::open_with_policy`, `read_policy` and
+  `set_read_policy` take and return it, and `FoldFrontend::open` uses the
+  defaults. The type is `#[non_exhaustive]`, with `with_` methods.
+  - `allow_compressed` (default `true`): `false` makes every read of a compressed
+    file fail with `Unsupported`.
+  - `allowed_algorithms` (default all, an `AlgorithmSet` of `CompressionAlgorithm`
+    values): a pcluster of another algorithm fails with `Unsupported`.
+  - `cache_bytes` (default 8 MiB): the decoded-pcluster cache, which always keeps
+    the pcluster being read.
+  - `max_decoded_bytes_per_call` (default unlimited): the most one `read_at`,
+    `read_dir` or `read_link` may decode, else `FileTooLarge`.
+  - `max_dir_entries` (default 1,048,576): the most entries one listing may
+    return, else `FileTooLarge`.
+  Tightening the policy with `set_read_policy` drops pclusters decoded under the
+  old one.
 
 ### Fixed
 
