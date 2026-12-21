@@ -661,6 +661,11 @@ impl<S: BlockSource> Erofs<S> {
                 }
                 let ext = mapped?;
                 if ext.origin == Origin::Hole {
+                    if !self.policy.allow_experimental {
+                        return Err(FoldError::Unsupported(
+                            "erofs: hole pcluster refused by the read policy (allow_experimental)",
+                        ));
+                    }
                     p = zero_hole(&ext, p, end, off, buf)?;
                     continue;
                 }
@@ -897,6 +902,18 @@ impl<S: BlockSource> Erofs<S> {
         }
         let incompat = le_u32(&sb, SB_FEATURE_INCOMPAT)?;
         refuse_unsupported_features(incompat)?;
+        if !policy.allow_experimental {
+            if incompat & INCOMPAT_METABOX != 0 {
+                return Err(FoldError::Unsupported(
+                    "erofs: metabox refused by the read policy (allow_experimental)",
+                ));
+            }
+            if incompat & INCOMPAT_48BIT != 0 {
+                return Err(FoldError::Unsupported(
+                    "erofs: 48-bit layout refused by the read policy (allow_experimental)",
+                ));
+            }
+        }
         let bits48 = incompat & INCOMPAT_48BIT != 0;
         let root_8b = le_u64(&sb, SB_ROOTNID_8B)?;
         let root_nid = if bits48 && root_8b != 0 {

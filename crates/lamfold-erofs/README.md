@@ -21,6 +21,20 @@ metadata here, anchor trust in lamfold's native fs-verity Merkle. Spec:
 - **Repository:** [github.com/lamco-admin/lamfold](https://github.com/lamco-admin/lamfold)
 - **Company:** [Lamco Development LLC](https://lamco.ai/)
 
+## Experimental layouts and the policy default
+
+`ReadPolicy::allow_experimental` covers the 48-bit layout with its encoded
+extents, the metabox, and hole pclusters, the layouts erofs-utils 1.9 labels
+experimental or that no producer verifies. It defaults to `true`: The kernel
+mounts them (48-bit since 6.15, the metabox since 6.17, holes since 7.2) and
+erofs-utils writes them, so a boot path that refuses them could not read an
+image its own OS reads. A caller that mounts media it doesn't trust and wants
+only the long-tested layouts sets it to `false`, and a volume that sets the 48-bit
+or metabox feature is then refused at open with `Unsupported`, and a hole
+pcluster fails per file. Other switches: `max_extra_devices` (`0` refuses every
+volume with a device table), `allow_compressed`, `allowed_algorithms`,
+`max_dir_entries`, `cache_bytes`, `max_decoded_bytes_per_call`.
+
 ## What it reads
 
 | Layer | State |
@@ -35,7 +49,7 @@ metadata here, anchor trust in lamfold's native fs-verity Merkle. Spec:
 | Composefs images (`mkcomposefs`): Metadata, symlinks and files kept in the image read; a file whose data is in the object store (`overlay.metacopy`) is refused with `Unsupported`, and `Erofs::external_data` returns its `overlay.redirect` | Read, refused per file |
 | The shepherd: `MerkleVerifier` gates every data block read; tampered media fails with `VerifyFailed` | Done |
 | ztailpacking (`-E ztailpacking`, a file's last pcluster inline in its metadata), fragments and the packed inode (`-E fragments`, `all-fragments`, `fragdedupe`: file tails or whole small files in one hidden file, which may itself be compressed), plain pclusters stored interlaced, and deduplicated pclusters (`-E dedupe`) for every algorithm | Read (`--zD` compressed directories too) |
-| The 48-bit layout (`-E 48bit`): block addresses above 32 bits in inodes, 8-byte chunk indexes with a 48-bit address, the 8-byte root nid, the device table's high halves, dot-omitted directories, and the encoded-extents index of compressed files (4, 8, 16 and 32-byte records, holes, raw and shifted extents, a fragment as the last extent) | Read. The kernel and erofs-utils label it experimental; `ReadPolicy` has no switch yet. Verified against 52 images from mkfs.erofs 1.9.4 and the `dev` branch; hand-built images cover block addresses above 2^32 and the 8- and 32-byte record sizes (no tool here writes them) |
+| The 48-bit layout (`-E 48bit`): block addresses above 32 bits in inodes, 8-byte chunk indexes with a 48-bit address, the 8-byte root nid, the device table's high halves, dot-omitted directories, and the encoded-extents index of compressed files (4, 8, 16 and 32-byte records, holes, raw and shifted extents, a fragment as the last extent) | Read. The kernel and erofs-utils label it experimental; `ReadPolicy::allow_experimental` (default `true`) refuses it at open when `false`. Verified against 52 images from mkfs.erofs 1.9.4 and the `dev` branch; hand-built images cover block addresses above 2^32 and the 8- and 32-byte record sizes (no tool here writes them) |
 | Metabox (`mkfs.erofs -m`): inodes whose nid has bit 63 set, kept in a regular file the superblock names that may itself be compressed | Read. Verified against 37 images from mkfs.erofs 1.9.4 and the `dev` branch; `fsck.erofs` of 1.9.4 extracts wrong data from them (as the dossier found) and that of `dev` agrees with the source tree on all but the ztailpacking ones, so the tree is the oracle. Xattrs of an inode whose inline entries and shared area are in different places (metabox against main device) are refused with `Unsupported` per file |
 | An image embedded at a byte offset of a larger source (the kernel's `fsoffset`) | Read through `Erofs::open_at(source, offset, policy)` and `OffsetSource`, a `BlockSource` window. All addressing is relative to the image, nothing outside it is read, and the offset is bounds-checked against the source. Verified with 67 real images embedded at five offsets in noise with a decoy magic, and 16 images from `mkfs.erofs --offset` (the other 20 that `dev` wrote there are invalid to its own `fsck.erofs` too) |
 | Unknown incompat features | Refused at open with `Unsupported` |

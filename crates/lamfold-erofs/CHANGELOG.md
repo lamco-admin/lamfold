@@ -8,6 +8,12 @@ All notable changes to lamfold-erofs are documented here. The format is based on
 
 ### Added
 
+- **`ReadPolicy::allow_experimental`** (default `true`, with
+  `with_allow_experimental`). Off, a volume that sets the 48-bit or metabox
+  feature is refused at open with `Unsupported`, and a hole pcluster fails per
+  file. It defaults to accepting because the kernel mounts all three layouts
+  (6.15, 6.17 and 7.2) and erofs-utils 1.9 writes them; a hardened caller turns it
+  off.
 - **An image at a byte offset.** `Erofs::open_at(source, offset, policy)` mounts an
   EROFS image that starts `offset` bytes into a larger source (a partition image
   in a disk file, the kernel's `fsoffset`), through the new `OffsetSource`, a

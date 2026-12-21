@@ -29,6 +29,19 @@ pub struct ReadPolicy {
     /// more is refused at open with `Unsupported`; `0` refuses every volume that
     /// has a device table.
     pub max_extra_devices: usize,
+    /// Whether the layouts the format and erofs-utils label experimental, or that
+    /// no producer verifies, may be read: the 48-bit layout (with its
+    /// encoded-extents index), the metabox, and hole pclusters. `true` by
+    /// default. With `false` a volume that sets the 48-bit or metabox feature is
+    /// refused at open with `Unsupported`, and a hole pcluster fails per file.
+    ///
+    /// The default accepts them because the Linux kernel does (48-bit since 6.15,
+    /// the metabox since 6.17, holes since 7.2), erofs-utils 1.9 writes them, and
+    /// refusing a volume the running OS can mount would leave a boot path unable
+    /// to read an image that its own kernel reads. A caller that mounts media it
+    /// doesn't trust and wants only the long-tested layouts (5.4 to 6.x: flat,
+    /// chunked, compressed, fragments, devices) sets it to `false`.
+    pub allow_experimental: bool,
 }
 
 /// A compression algorithm EROFS can use for a file.
@@ -124,6 +137,7 @@ impl Default for ReadPolicy {
             max_decoded_bytes_per_call: u64::MAX,
             max_dir_entries: DEFAULT_MAX_DIR_ENTRIES,
             max_extra_devices: DEFAULT_MAX_EXTRA_DEVICES,
+            allow_experimental: true,
         }
     }
 }
@@ -159,6 +173,14 @@ impl ReadPolicy {
     #[must_use]
     pub fn with_max_extra_devices(mut self, devices: usize) -> Self {
         self.max_extra_devices = devices;
+        self
+    }
+
+    /// Allow or refuse the experimental layouts. See
+    /// [`ReadPolicy::allow_experimental`].
+    #[must_use]
+    pub fn with_allow_experimental(mut self, allow: bool) -> Self {
+        self.allow_experimental = allow;
         self
     }
 
