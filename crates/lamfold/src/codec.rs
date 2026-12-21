@@ -30,14 +30,12 @@ pub enum Codec {
     /// XZ / LZMA / MicroLZMA — squashfs `xz`, erofs lzma. (`lzma-rust2`)
     Xz,
     /// Zstandard — squashfs/erofs zstd. (`ruzstd`, or `zrip` with the experimental
-    /// `codec-zstd-zrip` feature.) The first frame of the input is decoded and
-    /// bytes after it are ignored. The two decoders agree on every well-formed
-    /// frame, and differ on malformed or unusual ones: ruzstd accepts a wrong
-    /// content checksum or content size that zrip refuses, [`decode`] with zrip
-    /// reports a frame longer than `expected_len` where ruzstd stops there,
-    /// zrip skips a skippable frame ahead of the frame, and zrip takes a
-    /// declared window of 128 MiB to 2 GiB that ruzstd refuses. The crate
-    /// README lists them.
+    /// `codec-zstd-zrip` feature.) The first frame of the input is decoded,
+    /// skippable frames before it are skipped, and bytes after it are ignored.
+    /// lamfold reads the frame itself before the decoder does and checks its
+    /// content checksum and content size afterwards, so a damaged frame is an
+    /// error with either decoder. A frame that produces more than `expected_len`
+    /// is an error. The README lists what no check above the decoder can see.
     Zstd,
     /// LZO — squashfs `lzo`. (`lzokay`)
     Lzo,
@@ -96,9 +94,9 @@ pub fn decode_with_dict_limit(
 /// [`FoldError::Decompress`]. An xz stream may declare a dictionary of up to
 /// [`DEFAULT_MAX_LZMA_DICT_BYTES`]; [`decode_into_with_dict_limit`] changes that.
 ///
-/// Where [`decode`] stops quietly at `expected_len` for zstd and xz, this
-/// returns the too-small error when the stream holds more, because the caller
-/// can't be told otherwise that the block was cut off.
+/// Where [`decode`] stops quietly at `expected_len` for xz, this returns the
+/// too-small error when the stream holds more, because the caller can't be told
+/// otherwise that the block was cut off. (zstd gives the same error in both.)
 pub fn decode_into(codec: Codec, input: &[u8], out: &mut [u8]) -> Result<usize> {
     decode_into_with_dict_limit(codec, input, out, DEFAULT_MAX_LZMA_DICT_BYTES)
 }

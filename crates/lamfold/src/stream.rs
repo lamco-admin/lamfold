@@ -236,16 +236,9 @@ fn zstd(input: &[u8], max_out: usize) -> Result<(Vec<u8>, usize)> {
     let mut out = Vec::new();
     let mut frames = 0usize;
     loop {
-        // A skippable frame: Magic 0x184D2A50..5F, a 4-byte size, then data.
-        if let Some(&[first, 0x2a, 0x4d, 0x18, s0, s1, s2, s3]) = rest.first_chunk::<8>() {
-            if first & 0xf0 == 0x50 {
-                let size = u32::from_le_bytes([s0, s1, s2, s3]) as usize;
-                rest = size
-                    .checked_add(8)
-                    .and_then(|skip| rest.get(skip..))
-                    .ok_or(FoldError::Corrupt("zstd_truncated"))?;
-                continue;
-            }
+        if let Some(skip) = crate::zstd_frame::skippable_len(rest)? {
+            rest = rest.get(skip..).unwrap_or_default();
+            continue;
         }
         if !rest.starts_with(&FRAME_MAGIC) {
             break;

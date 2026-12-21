@@ -1,0 +1,414 @@
+k0-n0-3--check-file	flip 4 8	refused	0	find: Unsupported frame parameter
+k0-n0-3--check-file	flip 5 1	refused	0	Data corruption detected
+k0-n0-3--check-file	flip 5 2	refused	0	Data corruption detected
+k0-n0-3--check-file	flip 5 4	refused	0	Data corruption detected
+k0-n0-3--check-file	flip 5 8	refused	0	Data corruption detected
+k0-n0-3--check-file	flip 5 16	refused	0	Data corruption detected
+k0-n0-3--check-file	flip 5 32	refused	0	Data corruption detected
+k0-n0-3--check-file	flip 5 64	refused	0	Data corruption detected
+k0-n0-3--check-file	flip 5 128	refused	0	Data corruption detected
+k0-n0-3--check-file	flip 9 1	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 9 2	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 9 4	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 9 8	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 9 16	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 9 32	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 9 64	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 9 128	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 10 1	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 10 2	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 10 4	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 10 8	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 10 16	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 10 32	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 10 64	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 10 128	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 11 1	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 11 2	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 11 4	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 11 8	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 11 16	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 11 32	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 11 64	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 11 128	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 12 1	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 12 2	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 12 4	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 12 8	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 12 16	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 12 32	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 12 64	refused	0	Restored data doesn't match checksum
+k0-n0-3--check-file	flip 12 128	refused	0	Restored data doesn't match checksum
+k0-n1-3--check-file	flip 4 8	refused	0	find: Unsupported frame parameter
+k0-n1-3--check-file	flip 5 2	refused	0	Data corruption detected
+k0-n1-3--check-file	flip 5 4	refused	0	Data corruption detected
+k0-n1-3--check-file	flip 5 8	refused	0	Data corruption detected
+k0-n1-3--check-file	flip 5 16	refused	0	Data corruption detected
+k0-n1-3--check-file	flip 5 32	refused	0	Data corruption detected
+k0-n1-3--check-file	flip 5 64	refused	0	Data corruption detected
+k0-n1-3--check-file	flip 5 128	refused	0	Data corruption detected
+k0-n1-3--check-file	flip 6 8	refused	0	Data corruption detected
+k0-n1-3--check-file	flip 9 1	refused	0	Restored data doesn't match checksum
+k0-n1-3--check-file	flip 9 2	refused	0	Restored data doesn't match checksum
+k0-n1-3--check-file	flip 9 4	refused	0	Restored data doesn't match checksum
+k0-n1-3--check-file	flip 9 8	refused	0	Restored data doesn't match checksum
+k0-n1-3--check-file	flip 9 16	refused	0	Restored data doesn't match checksum
+k0-n1-3--check-file	flip 9 32	refused	0	Restored data doesn't match checksum
+k0-n1-3--check-file	flip 9 64	refused	0	Restored data doesn't match checksum
+k0-n1-3--check-file	flip 9 128	refused	0	Restored data doesn't match checksum
+k0-n1-3--check-file	flip 10 1	refused	0	Restored data doesn't match checksum
+k0-n1-3--check-file	flip 10 2	refused	0	Restored data doesn't match checksum
+k0-n1-3--check-file	flip 10 4	refused	0	Restored data doesn't match checksum
+k0-n1-3--check-file	flip 10 8	refused	0	Restored data doesn't match checksum
+k0-n1-3--check-file	flip 10 16	refused	0	Restored data doesn't match checksum
+k0-n1-3--check-file	flip 10 32	refused	0	Restored data doesn't match checksum
+k0-n1-3--check-file	flip 10 64	refused	0	Restored data doesn't match checksum
+k0-n1-3--check-file	flip 10 128	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 4 8	refused	0	find: Unsupported frame parameter
+k0-n100-9--check-file	flip 5 1	refused	0	Data corruption detected
+k0-n100-9--check-file	flip 5 2	refused	0	Data corruption detected
+k0-n100-9--check-file	flip 5 4	refused	0	Data corruption detected
+k0-n100-9--check-file	flip 5 8	refused	0	Data corruption detected
+k0-n100-9--check-file	flip 5 16	refused	0	Data corruption detected
+k0-n100-9--check-file	flip 5 128	refused	0	Data corruption detected
+k0-n100-9--check-file	flip 6 4	refused	0	Data corruption detected
+k0-n100-9--check-file	flip 11 1	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 11 2	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 11 4	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 11 8	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 11 16	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 11 32	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 11 64	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 11 128	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 12 1	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 12 2	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 12 4	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 12 8	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 12 16	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 12 32	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 12 64	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 12 128	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 13 1	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 13 2	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 13 4	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 13 8	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 13 16	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 13 32	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 13 64	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 13 128	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 14 1	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 14 2	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 14 4	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 14 8	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 14 16	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 14 32	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 14 64	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 14 128	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 15 1	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 15 2	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 15 4	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 15 8	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 15 16	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 15 32	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 15 64	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 15 128	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 63 1	refused	0	Data corruption detected
+k0-n100-9--check-file	flip 63 2	refused	0	Data corruption detected
+k0-n100-9--check-file	flip 64 1	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 64 2	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 64 4	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 64 8	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 65 8	refused	0	Data corruption detected
+k0-n100-9--check-file	flip 65 16	refused	0	Data corruption detected
+k0-n100-9--check-file	flip 65 32	refused	0	Data corruption detected
+k0-n100-9--check-file	flip 66 2	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 66 4	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 66 32	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 66 64	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 66 128	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 67 1	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 67 2	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 68 1	refused	0	Data corruption detected
+k0-n100-9--check-file	flip 68 16	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 68 32	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 68 128	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 69 1	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 69 2	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 71 1	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 71 2	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 71 4	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 71 8	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 73 4	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 73 8	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 73 16	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 74 4	refused	0	Data corruption detected
+k0-n100-9--check-file	flip 74 8	refused	0	Data corruption detected
+k0-n100-9--check-file	flip 75 16	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 75 32	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 75 64	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 75 128	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 77 64	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 78 2	refused	0	Restored data doesn't match checksum
+k0-n100-9--check-file	flip 78 16	refused	0	Restored data doesn't match checksum
+k0-n4096-1--no-check-file	flip 4 8	refused	0	find: Unsupported frame parameter
+k0-n4096-1--no-check-file	flip 5 1	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 5 2	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 5 4	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 5 8	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 5 16	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 5 32	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 5 64	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 5 128	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 6 16	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 6 32	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 6 64	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 6 128	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 7 4	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 77 1	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 77 2	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 101 64	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 101 128	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 103 32	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 103 64	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 104 128	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 105 2	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 106 4	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 110 128	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 119 4	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 169 1	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 188 128	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 226 4	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 360 128	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 365 2	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 382 32	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 388 4	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 448 128	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 450 16	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 558 128	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 654 1	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 689 2	refused	0	Data corruption detected
+k0-n4096-1--no-check-file	flip 691 64	refused	0	Data corruption detected
+k0-n4096-3--check-file	flip 4 8	refused	0	find: Unsupported frame parameter
+k0-n4096-3--check-file	flip 5 1	refused	0	Data corruption detected
+k0-n4096-3--check-file	flip 5 2	refused	0	Data corruption detected
+k0-n4096-3--check-file	flip 5 4	refused	0	Data corruption detected
+k0-n4096-3--check-file	flip 5 8	refused	0	Data corruption detected
+k0-n4096-3--check-file	flip 5 16	refused	0	Data corruption detected
+k0-n4096-3--check-file	flip 5 32	refused	0	Data corruption detected
+k0-n4096-3--check-file	flip 5 64	refused	0	Data corruption detected
+k0-n4096-3--check-file	flip 7 4	refused	0	Data corruption detected
+k0-n4096-3--check-file	flip 65 1	refused	0	Data corruption detected
+k0-n4096-3--check-file	flip 65 2	refused	0	Data corruption detected
+k0-n4096-3--check-file	flip 69 1	refused	0	Restored data doesn't match checksum
+k0-n4096-3--check-file	flip 92 1	refused	0	Data corruption detected
+k0-n4096-3--check-file	flip 92 4	refused	0	Data corruption detected
+k0-n4096-3--check-file	flip 92 32	refused	0	Restored data doesn't match checksum
+k0-n4096-3--check-file	flip 93 2	refused	0	Data corruption detected
+k0-n4096-3--check-file	flip 93 4	refused	0	Restored data doesn't match checksum
+k0-n4096-3--check-file	flip 94 1	refused	0	Restored data doesn't match checksum
+k0-n4096-3--check-file	flip 94 2	refused	0	Restored data doesn't match checksum
+k0-n4096-3--check-file	flip 94 4	refused	0	Restored data doesn't match checksum
+k0-n4096-3--check-file	flip 94 8	refused	0	Restored data doesn't match checksum
+k0-n4096-3--check-file	flip 94 16	refused	0	Restored data doesn't match checksum
+k0-n4096-3--check-file	flip 94 32	refused	0	Restored data doesn't match checksum
+k0-n4096-3--check-file	flip 94 64	refused	0	Restored data doesn't match checksum
+k0-n4096-3--check-file	flip 95 16	refused	0	Data corruption detected
+k0-n4096-3--check-file	flip 95 32	refused	0	Restored data doesn't match checksum
+k0-n4096-3--check-file	flip 95 64	refused	0	Restored data doesn't match checksum
+k0-n4096-3--check-file	flip 95 128	refused	0	Restored data doesn't match checksum
+k0-n4096-3--check-file	flip 96 1	refused	0	Restored data doesn't match checksum
+k0-n4096-3--check-file	flip 96 2	refused	0	Restored data doesn't match checksum
+k0-n4096-3--check-pipe	flip 4 8	refused	0	find: Unsupported frame parameter
+k0-n4096-3--check-pipe	flip 6 4	refused	0	Restored data doesn't match checksum
+k0-n4096-3--check-pipe	flip 68 1	refused	0	Data corruption detected
+k0-n4096-3--check-pipe	flip 68 2	refused	0	Data corruption detected
+k0-n4096-3--check-pipe	flip 72 1	refused	0	Restored data doesn't match checksum
+k0-n4096-3--no-check-file	flip 4 8	refused	0	find: Unsupported frame parameter
+k0-n4096-3--no-check-file	flip 7 4	refused	0	Data corruption detected
+k0-n4096-3--no-check-file	flip 65 1	refused	0	Data corruption detected
+k0-n4096-3--no-check-file	flip 65 2	refused	0	Data corruption detected
+k0-n4096-3--no-check-pipe	flip 4 8	refused	0	find: Unsupported frame parameter
+k0-n4096-3--no-check-pipe	flip 68 1	refused	0	Data corruption detected
+k0-n4096-3--no-check-pipe	flip 68 2	refused	0	Data corruption detected
+k0-n4096-9--no-check-file	flip 4 8	refused	0	find: Unsupported frame parameter
+k0-n4096-9--no-check-file	flip 7 4	refused	0	Data corruption detected
+k0-n4096-9--no-check-file	flip 66 1	refused	0	Data corruption detected
+k0-n4096-9--no-check-file	flip 66 2	refused	0	Data corruption detected
+k0-n4096-19--no-check-file	flip 4 8	refused	0	find: Unsupported frame parameter
+k0-n4096-19--no-check-file	flip 7 4	refused	0	Data corruption detected
+k0-n4096-19--no-check-file	flip 32 8	lenient	0	Data corruption detected
+k0-n4096-19--no-check-file	flip 32 32	lenient	0	Data corruption detected
+k0-n4096-19--no-check-file	flip 32 64	lenient	0	Data corruption detected
+k0-n4096-19--no-check-file	flip 61 1	refused	0	Data corruption detected
+k0-n4096-19--no-check-file	flip 61 2	refused	0	Data corruption detected
+k0-n4096-fast5	flip 4 8	refused	0	find: Unsupported frame parameter
+k0-n4096-fast5	flip 7 4	refused	0	Data corruption detected
+k0-n4096-fast5	flip 145 1	refused	0	Data corruption detected
+k0-n4096-fast5	flip 145 2	refused	0	Data corruption detected
+k0-n4096-fast5	flip 158 4	refused	0	Data corruption detected
+k0-n4096-ultra22	flip 4 8	refused	0	find: Unsupported frame parameter
+k0-n4096-ultra22	flip 7 4	refused	0	Data corruption detected
+k0-n4096-ultra22	flip 17 8	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 17 64	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 18 4	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 20 4	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 32 1	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 32 4	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 32 8	refused	0	Data corruption detected
+k0-n4096-ultra22	flip 32 16	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 32 32	refused	0	Data corruption detected
+k0-n4096-ultra22	flip 32 64	refused	0	Data corruption detected
+k0-n4096-ultra22	flip 33 1	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 33 2	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 33 4	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 33 8	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 33 32	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 33 128	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 34 1	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 34 2	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 34 4	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 34 8	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 34 16	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 34 64	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 34 128	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 35 2	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 35 8	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 35 16	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 35 32	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 36 1	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 36 4	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 36 8	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 36 16	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 36 32	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 36 128	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 37 1	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 37 4	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 37 8	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 37 16	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 37 32	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 37 64	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 37 128	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 38 1	refused	0	Restored data doesn't match checksum
+k0-n4096-ultra22	flip 61 1	refused	0	Data corruption detected
+k0-n4096-ultra22	flip 61 2	refused	0	Data corruption detected
+k0-n4096-ultra22	flip 65 1	refused	0	Restored data doesn't match checksum
+k0-n131073-19--check-file	flip 4 8	refused	0	find: Unsupported frame parameter
+k0-n131073-19--check-file	flip 9 1	refused	0	Data corruption detected
+k0-n131073-19--check-file	flip 19 8	refused	0	Restored data doesn't match checksum
+k0-n131073-19--check-file	flip 19 16	refused	0	Restored data doesn't match checksum
+k0-n131073-19--check-file	flip 19 32	refused	0	Restored data doesn't match checksum
+k0-n131073-19--check-file	flip 19 64	refused	0	Restored data doesn't match checksum
+k0-n131073-19--check-file	flip 19 128	refused	0	Restored data doesn't match checksum
+k0-n131073-19--check-file	flip 20 2	refused	0	Restored data doesn't match checksum
+k0-n131073-19--check-file	flip 20 4	refused	0	Restored data doesn't match checksum
+k0-n131073-19--check-file	flip 20 8	refused	0	Restored data doesn't match checksum
+k0-n131073-19--check-file	flip 20 16	refused	0	Restored data doesn't match checksum
+k0-n131073-19--check-file	flip 22 4	refused	0	Restored data doesn't match checksum
+k0-n131073-19--check-file	flip 64 1	refused	0	Data corruption detected
+k0-n131073-19--check-file	flip 64 2	refused	0	Data corruption detected
+k0-n131073-19--check-file	flip 1337 1	refused	0	Data corruption detected
+k0-n131073-19--check-file	flip 1343 1	refused	0	Data corruption detected
+k0-n131073-19--check-file	flip 1343 2	refused	0	Data corruption detected
+k0-n131073-19--check-file	flip 2725 1	refused	0	Data corruption detected
+k0-n131073-19--check-file	flip 2731 1	refused	0	Data corruption detected
+k0-n131073-19--check-file	flip 2731 2	refused	0	Data corruption detected
+k0-n131073-19--check-file	flip 5585 1	refused	0	Data corruption detected
+k0-n131073-19--check-file	flip 5585 4	refused	0	Data corruption detected
+k0-n131073-19--check-file	flip 5591 1	refused	0	Data corruption detected
+k0-n131073-19--check-file	flip 5591 2	refused	0	Data corruption detected
+k0-n131073-19--check-file	flip 11448 8	refused	0	Data corruption detected
+k0-n131073-19--check-file	flip 11451 1	refused	0	Restored data doesn't match checksum
+k0-n131073-19--check-file	flip 11451 2	refused	0	Restored data doesn't match checksum
+k0-n131073-19--check-file	flip 11451 4	refused	0	Restored data doesn't match checksum
+k0-n131073-19--check-file	flip 11451 8	refused	0	Restored data doesn't match checksum
+k0-n131073-19--check-file	flip 11451 16	refused	0	Restored data doesn't match checksum
+k0-n131073-19--check-file	flip 11451 32	refused	0	Restored data doesn't match checksum
+k0-n131073-19--check-file	flip 11451 64	refused	0	Restored data doesn't match checksum
+k0-n131073-19--check-file	flip 11451 128	refused	0	Restored data doesn't match checksum
+k0-n400000-3--check-file	flip 4 8	refused	0	find: Unsupported frame parameter
+k0-n400000-3--check-file	flip 9 1	refused	0	Data corruption detected
+k0-n400000-3--check-file	flip 75 1	refused	0	Data corruption detected
+k0-n400000-3--check-file	flip 75 2	refused	0	Data corruption detected
+k0-n400000-3--check-file	flip 18512 1	refused	0	Data corruption detected
+k0-n400000-3--check-file	flip 18518 1	refused	0	Data corruption detected
+k0-n400000-3--check-file	flip 18518 2	refused	0	Data corruption detected
+k0-n400000-3--check-file	flip 36917 1	refused	0	Data corruption detected
+k0-n400000-3--check-file	flip 36917 4	refused	0	Data corruption detected
+k0-n400000-3--check-file	flip 36927 1	refused	0	Data corruption detected
+k0-n400000-3--check-file	flip 36927 2	refused	0	Data corruption detected
+k0-n400000-3--check-file	flip 55357 4	refused	0	Data corruption detected
+k0-n400000-3--check-file	flip 55364 1	refused	0	Data corruption detected
+k0-n400000-3--check-file	flip 55364 2	refused	0	Data corruption detected
+k0-n400000-blocks16k	flip 4 8	refused	0	find: Unsupported frame parameter
+k0-n400000-blocks16k	flip 9 1	refused	0	Data corruption detected
+k0-n400000-blocks16k	flip 75 1	refused	0	Data corruption detected
+k0-n400000-blocks16k	flip 75 2	refused	0	Data corruption detected
+k0-n400000-blocks16k	flip 18512 1	refused	0	Data corruption detected
+k0-n400000-blocks16k	flip 18518 1	refused	0	Data corruption detected
+k0-n400000-blocks16k	flip 18518 2	refused	0	Data corruption detected
+k0-n400000-blocks16k	flip 36917 1	refused	0	Data corruption detected
+k0-n400000-blocks16k	flip 36917 4	refused	0	Data corruption detected
+k0-n400000-blocks16k	flip 55357 4	refused	0	Data corruption detected
+k1-n100-9--check-file	flip 4 8	refused	0	find: Unsupported frame parameter
+k1-n100-9--check-file	flip 6 2	refused	0	Restored data doesn't match checksum
+k1-n100-9--check-file	flip 6 32	refused	0	Data corruption detected
+k1-n100-9--check-file	flip 7 1	refused	0	Data corruption detected
+k1-n100-9--check-file	flip 7 2	refused	0	Data corruption detected
+k1-n100-9--check-file	flip 9 1	refused	0	Restored data doesn't match checksum
+k1-n100-9--check-file	flip 9 2	refused	0	Restored data doesn't match checksum
+k1-n100-9--check-file	flip 9 4	refused	0	Restored data doesn't match checksum
+k1-n100-9--check-file	flip 9 8	refused	0	Restored data doesn't match checksum
+k1-n100-9--check-file	flip 9 16	refused	0	Restored data doesn't match checksum
+k1-n100-9--check-file	flip 9 32	refused	0	Restored data doesn't match checksum
+k1-n100-9--check-file	flip 9 64	refused	0	Restored data doesn't match checksum
+k1-n100-9--check-file	flip 9 128	refused	0	Restored data doesn't match checksum
+k1-n100-9--check-file	flip 10 1	refused	0	Restored data doesn't match checksum
+k1-n100-9--check-file	flip 10 2	refused	0	Restored data doesn't match checksum
+k1-n100-9--check-file	flip 10 4	refused	0	Restored data doesn't match checksum
+k1-n100-9--check-file	flip 10 8	refused	0	Restored data doesn't match checksum
+k1-n100-9--check-file	flip 10 16	refused	0	Restored data doesn't match checksum
+k1-n100-9--check-file	flip 10 32	refused	0	Restored data doesn't match checksum
+k1-n100-9--check-file	flip 10 64	refused	0	Restored data doesn't match checksum
+k1-n100-9--check-file	flip 10 128	refused	0	Restored data doesn't match checksum
+k1-n100-9--check-file	flip 11 1	refused	0	Restored data doesn't match checksum
+k1-n100-9--check-file	flip 11 2	refused	0	Restored data doesn't match checksum
+k1-n100-9--check-file	flip 11 4	refused	0	Restored data doesn't match checksum
+k1-n100-9--check-file	flip 11 8	refused	0	Restored data doesn't match checksum
+k1-n100-9--check-file	flip 11 16	refused	0	Restored data doesn't match checksum
+k1-n100-9--check-file	flip 11 32	refused	0	Restored data doesn't match checksum
+k1-n100-9--check-file	flip 11 64	refused	0	Restored data doesn't match checksum
+k1-n100-9--check-file	flip 11 128	refused	0	Restored data doesn't match checksum
+k1-n4096-1--no-check-file	flip 4 8	refused	0	find: Unsupported frame parameter
+k1-n4096-1--no-check-file	flip 8 128	refused	0	Data corruption detected
+k1-n4096-3--check-file	flip 4 8	refused	0	find: Unsupported frame parameter
+k1-n4096-3--check-file	flip 7 2	refused	0	Restored data doesn't match checksum
+k1-n4096-3--check-file	flip 8 128	refused	0	Data corruption detected
+k1-n4096-3--no-check-file	flip 4 8	refused	0	find: Unsupported frame parameter
+k1-n4096-3--no-check-file	flip 8 128	refused	0	Data corruption detected
+k1-n4096-3--no-check-pipe	flip 4 8	refused	0	find: Unsupported frame parameter
+k1-n4096-9--no-check-file	flip 4 8	refused	0	find: Unsupported frame parameter
+k1-n4096-9--no-check-file	flip 8 128	refused	0	Data corruption detected
+k1-n4096-19--no-check-file	flip 4 8	refused	0	find: Unsupported frame parameter
+k1-n4096-19--no-check-file	flip 8 128	refused	0	Data corruption detected
+k1-n4096-fast5	flip 4 8	refused	0	find: Unsupported frame parameter
+k1-n4096-fast5	flip 7 2	refused	0	Restored data doesn't match checksum
+k1-n4096-fast5	flip 8 128	refused	0	Data corruption detected
+k1-n4096-ultra22	flip 4 8	refused	0	find: Unsupported frame parameter
+k1-n4096-ultra22	flip 7 2	refused	0	Restored data doesn't match checksum
+k1-n4096-ultra22	flip 8 128	refused	0	Data corruption detected
+k1-n131073-3-check-file	flip 4 8	refused	0	find: Unsupported frame parameter
+k2-n100-3--no-check-file	flip 4 8	refused	0	find: Unsupported frame parameter
+k2-n4096-1--no-check-file	flip 4 8	refused	0	find: Unsupported frame parameter
+k2-n4096-3--check-file	flip 4 8	refused	0	find: Unsupported frame parameter
+k2-n4096-3--no-check-file	flip 4 8	refused	0	find: Unsupported frame parameter
+k2-n4096-3--no-check-pipe	flip 4 8	refused	0	find: Unsupported frame parameter
+k2-n4096-9--no-check-file	flip 4 8	refused	0	find: Unsupported frame parameter
+k2-n4096-19--no-check-file	flip 4 8	refused	0	find: Unsupported frame parameter
+k2-n4096-fast5	flip 4 8	refused	0	find: Unsupported frame parameter
+k2-n4096-ultra22	flip 4 8	refused	0	find: Unsupported frame parameter
+k3-n4096-1--no-check-file	flip 4 8	refused	0	find: Unsupported frame parameter
+k3-n4096-3--no-check-file	flip 4 8	refused	0	find: Unsupported frame parameter
+k3-n4096-3--no-check-pipe	flip 4 8	refused	0	find: Unsupported frame parameter
+k3-n4096-9--no-check-file	flip 4 8	refused	0	find: Unsupported frame parameter
+k3-n4096-19--check-file	flip 4 8	refused	0	find: Unsupported frame parameter
+k3-n4096-19--no-check-file	flip 4 8	refused	0	find: Unsupported frame parameter

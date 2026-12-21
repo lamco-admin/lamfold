@@ -2,8 +2,11 @@
 //! [`crate::decode_stream`]: ruzstd by default, zrip with the opt-in
 //! `codec-zstd-zrip` feature. One choke point, so the two decoders sit behind
 //! the same three functions and the rest of the crate doesn't know which it
-//! has. Where they differ for the same bytes, the difference is listed in the
-//! README and on [`crate::Codec::Zstd`].
+//! has. Neither decoder sees the frame before [`crate::zstd_frame`] has read it,
+//! and neither output is returned before the frame's content size and checksum
+//! have been checked against it. Where the two decoders still differ for the
+//! same bytes, the difference is listed in the README and on
+//! [`crate::Codec::Zstd`].
 
 use alloc::vec::Vec;
 
@@ -23,46 +26,56 @@ mod imp {
     use crate::codec::output_too_small;
     use crate::error::FoldError;
     use crate::stream::{push_capped, CHUNK};
+    use crate::zstd_frame::{first_frame, scan_frame, Verification};
 
-    /// Decode the first frame of `input` into a fresh buffer of `expected_len`
-    /// bytes, stopping at that many (a longer frame is cut, not an error).
+    /// Decode the first frame of `input` into a fresh buffer of at most
+    /// `expected_len` bytes. A frame that produces more is an error.
     pub(crate) fn block_to_vec(input: &[u8], expected_len: usize) -> Result<Vec<u8>> {
-        let mut dec = ruzstd::decoding::StreamingDecoder::new(input)
-            .map_err(|_| FoldError::Decompress("zstd frame init failed"))?;
-        let mut out = alloc::vec![0u8; expected_len];
-        let mut filled = 0;
-        while filled < expected_len {
-            let n = dec
-                .read(&mut out[filled..])
-                .map_err(|_| FoldError::Decompress("zstd read failed"))?;
-            if n == 0 {
-                break;
-            }
-            filled += n;
-        }
-        out.truncate(filled);
+        // A declared size gives the buffer its exact length; a lie about it is
+        // caught after the decode, when the produced size is compared.
+        let (frame, _) = first_frame(input)?;
+        let size = frame
+            .content_size
+            .and_then(|declared| usize::try_from(declared).ok())
+            .map_or(expected_len, |declared| declared.min(expected_len));
+        let mut out = alloc::vec![0u8; size];
+        let n = block_into(input, &mut out)?;
+        out.truncate(n);
         Ok(out)
     }
 
     /// Decode the first frame of `input` into `out`; a frame that doesn't fit is
     /// [`FoldError::FileTooLarge`]. Returns the bytes written.
     pub(crate) fn block_into(input: &[u8], out: &mut [u8]) -> Result<usize> {
-        let mut dec = ruzstd::decoding::StreamingDecoder::new(input)
+        let (frame, bytes) = first_frame(input)?;
+        if frame
+            .content_size
+            .is_some_and(|declared| declared > out.len() as u64)
+        {
+            return Err(output_too_small(out.len()));
+        }
+        let mut dec = ruzstd::decoding::StreamingDecoder::new(bytes)
             .map_err(|_| FoldError::Decompress("zstd frame init failed"))?;
+        let mut check = Verification::new(&frame, true);
         let mut filled = 0;
         while let Some(room) = out.get_mut(filled..).filter(|room| !room.is_empty()) {
             let n = dec
                 .read(room)
                 .map_err(|_| FoldError::Decompress("zstd read failed"))?;
             if n == 0 {
+                check.finish()?;
                 return Ok(filled);
             }
+            check.feed(room.get(..n).unwrap_or_default());
             filled += n;
         }
         // The buffer is full. One more byte from the frame means it was too small.
         let mut probe = [0u8; 1];
         match dec.read(&mut probe) {
-            Ok(0) => Ok(filled),
+            Ok(0) => {
+                check.finish()?;
+                Ok(filled)
+            }
             Ok(_) => Err(output_too_small(out.len())),
             Err(_) => Err(FoldError::Decompress("zstd read failed")),
         }
@@ -71,10 +84,21 @@ mod imp {
     /// Decode the first frame at the start of `input`, appending to `out` without
     /// letting it pass `max_out`. Returns how many input bytes the frame took.
     pub(crate) fn frame_into_vec(input: &[u8], out: &mut Vec<u8>, max_out: usize) -> Result<usize> {
-        let mut rest = input;
-        let mut dec = ruzstd::decoding::StreamingDecoder::new(&mut rest)
+        let (frame, bytes) = scan_frame(input)?;
+        let room = max_out.saturating_sub(out.len());
+        if frame
+            .content_size
+            .is_some_and(|declared| declared > room as u64)
+        {
+            return Err(FoldError::FileTooLarge {
+                size: max_out as u64 + 1,
+                max: max_out as u64,
+            });
+        }
+        let mut dec = ruzstd::decoding::StreamingDecoder::new(bytes)
             .map_err(|_| FoldError::Decompress("zstd frame init failed"))?;
-        let mut frame = Vec::new();
+        let mut check = Verification::new(&frame, true);
+        let mut decoded = Vec::new();
         let mut chunk = alloc::vec![0u8; CHUNK];
         loop {
             let n = dec
@@ -83,11 +107,13 @@ mod imp {
             if n == 0 {
                 break;
             }
-            push_capped(&mut frame, &chunk[..n], max_out - out.len())?;
+            let piece = chunk.get(..n).unwrap_or_default();
+            check.feed(piece);
+            push_capped(&mut decoded, piece, room)?;
         }
-        drop(dec);
-        push_capped(out, &frame, max_out)?;
-        Ok(input.len() - rest.len())
+        check.finish()?;
+        push_capped(out, &decoded, max_out)?;
+        Ok(bytes.len())
     }
 }
 
@@ -98,42 +124,37 @@ mod imp {
     use super::{Result, Vec};
     use crate::codec::output_too_small;
     use crate::error::FoldError;
-
-    /// The first real frame of `input`: zrip skips skippable frames before it,
-    /// and sizes it so trailing bytes after the frame are ignored, as ruzstd
-    /// ignores them.
-    fn first_frame(input: &[u8]) -> Result<&[u8]> {
-        let mut rest = input;
-        loop {
-            let size = zrip::frame::find_frame_compressed_size(rest)
-                .map_err(|_| FoldError::Decompress("zstd frame init failed"))?;
-            let (frame, after) = rest.split_at_checked(size).unwrap_or_default();
-            // A skippable frame's magic is 0x184D2A50 to 0x184D2A5F.
-            let skippable = matches!(
-                frame.first_chunk::<4>(),
-                Some(&[first, 0x2a, 0x4d, 0x18]) if first & 0xf0 == 0x50
-            );
-            if !skippable {
-                return Ok(frame);
-            }
-            rest = after;
-        }
-    }
+    use crate::zstd_frame::{first_frame, scan_frame, Verification};
 
     /// Decode the first frame of `input` into `out`; a frame that doesn't fit is
     /// [`FoldError::FileTooLarge`]. Returns the bytes written. No allocation.
     pub(crate) fn block_into(input: &[u8], out: &mut [u8]) -> Result<usize> {
-        zrip::decompress_to_slice(first_frame(input)?, out).map_err(|e| match e {
+        let (frame, bytes) = first_frame(input)?;
+        if frame
+            .content_size
+            .is_some_and(|declared| declared > out.len() as u64)
+        {
+            return Err(output_too_small(out.len()));
+        }
+        let n = zrip::decompress_to_slice(bytes, out).map_err(|e| match e {
             DecompressError::OutputTooSmall => output_too_small(out.len()),
             _ => FoldError::Decompress("zstd read failed"),
-        })
+        })?;
+        let mut check = Verification::new(&frame, false);
+        check.feed(out.get(..n).unwrap_or_default());
+        check.finish()?;
+        Ok(n)
     }
 
-    /// Decode the first frame of `input` into a fresh buffer of `expected_len`
-    /// bytes. A frame longer than that is [`FoldError::FileTooLarge`], where
-    /// ruzstd would cut it at `expected_len` without a word.
+    /// Decode the first frame of `input` into a fresh buffer of at most
+    /// `expected_len` bytes. A frame that produces more is an error.
     pub(crate) fn block_to_vec(input: &[u8], expected_len: usize) -> Result<Vec<u8>> {
-        let mut out = alloc::vec![0u8; expected_len];
+        let (frame, _) = first_frame(input)?;
+        let size = frame
+            .content_size
+            .and_then(|declared| usize::try_from(declared).ok())
+            .map_or(expected_len, |declared| declared.min(expected_len));
+        let mut out = alloc::vec![0u8; size];
         let n = block_into(input, &mut out)?;
         out.truncate(n);
         Ok(out)
@@ -142,16 +163,29 @@ mod imp {
     /// Decode the first frame at the start of `input`, appending to `out` without
     /// letting it pass `max_out`. Returns how many input bytes the frame took.
     pub(crate) fn frame_into_vec(input: &[u8], out: &mut Vec<u8>, max_out: usize) -> Result<usize> {
+        let (frame, bytes) = scan_frame(input)?;
         let room = max_out.saturating_sub(out.len());
-        zrip::decompress_frame_into(input, out, room)
-            .map(|done| done.consumed)
-            .map_err(|e| match e {
-                DecompressError::OutputTooSmall => FoldError::FileTooLarge {
-                    size: max_out as u64 + 1,
-                    max: max_out as u64,
-                },
-                DecompressError::InputExhausted => FoldError::Corrupt("zstd_truncated"),
-                _ => FoldError::Decompress("zstd read failed"),
-            })
+        if frame
+            .content_size
+            .is_some_and(|declared| declared > room as u64)
+        {
+            return Err(FoldError::FileTooLarge {
+                size: max_out as u64 + 1,
+                max: max_out as u64,
+            });
+        }
+        let before = out.len();
+        zrip::decompress_frame_into(bytes, out, room).map_err(|e| match e {
+            DecompressError::OutputTooSmall => FoldError::FileTooLarge {
+                size: max_out as u64 + 1,
+                max: max_out as u64,
+            },
+            DecompressError::InputExhausted => FoldError::Corrupt("zstd_truncated"),
+            _ => FoldError::Decompress("zstd read failed"),
+        })?;
+        let mut check = Verification::new(&frame, false);
+        check.feed(out.get(before..).unwrap_or_default());
+        check.finish()?;
+        Ok(bytes.len())
     }
 }

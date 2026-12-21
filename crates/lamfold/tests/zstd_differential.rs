@@ -2,87 +2,18 @@
 //! lamfold entry point, and, with the opt-in `codec-zstd-zrip` feature, ruzstd
 //! and zrip run side by side on the same bytes.
 //!
-//! `fixtures/gen-zstd-corpus.py` writes `fixtures/zstd-corpus.bin`. The
-//! plaintext is made here by `plain`, which must stay in step with the
-//! generator's function of the same name.
+//! `fixtures/gen-zstd-corpus.py` writes `fixtures/zstd-corpus.bin`; the reader
+//! and the plaintext function are in `fixtures/zstd_corpus_reader.rs`.
 #![cfg(any(feature = "codec-zstd", feature = "codec-zstd-zrip"))]
 
 use lamfold::{decode, decode_into, decode_stream, Codec, FoldError, StreamCodec};
 
-struct Frame {
-    name: String,
-    kind: u8,
-    plain_len: usize,
-    bytes: Vec<u8>,
-}
-
-fn lcg(x: u32) -> u32 {
-    x.wrapping_mul(1_103_515_245).wrapping_add(12_345)
-}
-
-fn plain(kind: u8, n: usize) -> Vec<u8> {
-    const WORDS: [&[u8]; 8] = [
-        b"lamfold",
-        b"boot",
-        b"kernel",
-        b"initrd",
-        b"squashfs",
-        b"erofs",
-        b"verity",
-        b"zstd",
-    ];
-    let mut out = Vec::with_capacity(n + 16);
-    let mut x = 4242u32;
-    match kind {
-        0 => {
-            while out.len() < n {
-                x = lcg(x);
-                out.extend_from_slice(WORDS[((x >> 16) as usize) % WORDS.len()]);
-                out.push(b' ');
-            }
-            out.truncate(n);
-        }
-        1 => {
-            for _ in 0..n {
-                x = lcg(x);
-                out.push(((x >> 16) & 0xff) as u8);
-            }
-        }
-        2 => out.resize(n, 0),
-        3 => {
-            let mut i = 0u8;
-            while out.len() < n {
-                out.extend_from_slice(&plain(i % 3, 1000));
-                i += 1;
-            }
-            out.truncate(n);
-        }
-        other => panic!("kind {other}"),
-    }
-    out
-}
+#[path = "fixtures/zstd_corpus_reader.rs"]
+mod corpus_reader;
+use corpus_reader::{load, plain, Frame};
 
 fn corpus() -> Vec<Frame> {
-    let raw = std::fs::read("tests/fixtures/zstd-corpus.bin").unwrap();
-    let mut frames = Vec::new();
-    let mut at = 0;
-    while at < raw.len() {
-        let name_len = raw[at] as usize;
-        let name = String::from_utf8(raw[at + 1..at + 1 + name_len].to_vec()).unwrap();
-        at += 1 + name_len;
-        let kind = raw[at];
-        let plain_len = u32::from_le_bytes(raw[at + 1..at + 5].try_into().unwrap()) as usize;
-        let frame_len = u32::from_le_bytes(raw[at + 5..at + 9].try_into().unwrap()) as usize;
-        at += 9;
-        frames.push(Frame {
-            name,
-            kind,
-            plain_len,
-            bytes: raw[at..at + frame_len].to_vec(),
-        });
-        at += frame_len;
-    }
-    frames
+    load("zstd-corpus.bin")
 }
 
 /// A frame header that asks for a 256 MiB window (a window descriptor of
@@ -155,53 +86,49 @@ fn every_entry_point_decodes_the_corpus() {
     }
 }
 
-/// A frame that declares a 256 MiB window, which the zstd format allows. The
-/// two decoders differ here, on purpose of their own: ruzstd refuses a window
-/// over 128 MiB (C zstd's default limit too), and zrip accepts one up to 2 GiB
+/// A frame that declares a 256 MiB window, which the zstd format allows. Both
+/// decoders refuse it, though on their own they differ: ruzstd refuses a window
+/// over 128 MiB (C zstd's default limit too) and zrip takes one up to 2 GiB
 /// because it decodes into the caller's buffer and never allocates the window
-/// (probed: 68 KiB of extra resident memory at any declared size).
+/// (probed: 68 KiB of extra resident memory at any declared size). lamfold
+/// holds the window to 128 MiB before either decoder sees the frame.
 #[test]
-fn a_window_past_128_mib_depends_on_the_decoder() {
-    let refused = cfg!(not(feature = "codec-zstd-zrip"));
-    assert_eq!(
-        decode(Codec::Zstd, &WIDE_WINDOW_FRAME, 16).is_err(),
-        refused
-    );
+fn a_window_past_128_mib_is_refused_by_either_decoder() {
+    assert!(decode(Codec::Zstd, &WIDE_WINDOW_FRAME, 16).is_err());
     let into = decode_into(Codec::Zstd, &WIDE_WINDOW_FRAME, &mut [0u8; 16]);
-    assert_eq!(into.is_err(), refused);
+    assert!(into.is_err());
     let streamed = decode_stream(StreamCodec::Zstd, &WIDE_WINDOW_FRAME, 1 << 20);
-    assert_eq!(streamed.is_err(), refused);
+    assert!(streamed.is_err());
 }
 
-/// Two more places the decoders differ for a single block: a frame longer than
-/// `expected_len` (ruzstd stops there without a word, zrip reports it) and a
-/// skippable frame ahead of the frame (ruzstd refuses the block, zrip skips it).
+/// A frame longer than `expected_len` is an error, where ruzstd alone stops
+/// there without a word, and a skippable frame ahead of the frame is skipped,
+/// where ruzstd alone refuses the block.
 #[test]
-fn block_edge_behavior_depends_on_the_decoder() {
+fn block_edge_behavior_is_the_same_for_either_decoder() {
     let all = corpus();
     let f = all
         .iter()
         .find(|f| f.name == "k0-n4096-3--check-file")
         .unwrap();
-    let zrip = cfg!(feature = "codec-zstd-zrip");
     let cut = decode(Codec::Zstd, &f.bytes, 100);
-    assert_eq!(cut.is_err(), zrip);
-    if let Ok(prefix) = cut {
-        assert_eq!(prefix, plain(f.kind, 100));
-    }
+    assert!(
+        matches!(cut, Err(FoldError::FileTooLarge { max: 100, .. })),
+        "{cut:?}"
+    );
     let mut with_skippable = vec![0x50, 0x2a, 0x4d, 0x18, 2, 0, 0, 0, 7, 7];
     with_skippable.extend_from_slice(&f.bytes);
     assert_eq!(
-        decode(Codec::Zstd, &with_skippable, f.plain_len).is_ok(),
-        zrip
+        decode(Codec::Zstd, &with_skippable, f.plain_len).unwrap(),
+        plain(f.kind, f.plain_len)
     );
 }
 
 /// ruzstd's streaming decoder doesn't enforce a frame's content checksum, where
-/// zrip (and C zstd) do: A flipped bit in the last byte, the checksum itself, is
-/// accepted by one and refused by the other.
+/// zrip and C zstd do. lamfold checks it itself, so a flipped bit in the last
+/// byte, the checksum, is refused whichever decoder is built in.
 #[test]
-fn a_wrong_content_checksum_is_refused_only_by_zrip() {
+fn a_wrong_content_checksum_is_refused() {
     let all = corpus();
     let f = all
         .iter()
@@ -209,9 +136,13 @@ fn a_wrong_content_checksum_is_refused_only_by_zrip() {
         .unwrap();
     let mut bad = f.bytes.clone();
     *bad.last_mut().unwrap() ^= 0x01;
+    let e = decode(Codec::Zstd, &bad, f.plain_len).unwrap_err();
+    // zrip's own check fires before lamfold's, with its own error.
+    let ours = cfg!(not(feature = "codec-zstd-zrip"));
     assert_eq!(
-        decode(Codec::Zstd, &bad, f.plain_len).is_err(),
-        cfg!(feature = "codec-zstd-zrip")
+        matches!(e, FoldError::Corrupt("zstd_checksum")),
+        ours,
+        "{e:?}"
     );
     assert!(decode(Codec::Zstd, &f.bytes, f.plain_len).is_ok());
 }

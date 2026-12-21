@@ -72,24 +72,66 @@ in the default set.
 Fed the same frames, the two decoders produce the same bytes. We ran 294 frames
 made by the system `zstd` 1.5.7 (levels -5 to 22, with and without checksums
 and content sizes, `--long`, small blocks, 0 bytes to 400 KB, text, random,
-zeros and mixed data), and every one decodes identically; lamfold doesn't
-support dictionaries, so none were tried. The differences that exist, found by
-cutting and bit-flipping those frames, are these:
+zeros and mixed data), and 1,856 more (every level from 1 to 19, 0 to 3,000
+bytes, and 2 and 5 MiB at levels 3 and 19), and every one decodes identically;
+lamfold doesn't support dictionaries, so none were tried. Both go through the
+frame checks below, so a damaged frame gets the same verdict from either, with
+the Huffman exception listed there. Their errors differ in wording (zrip's own
+checks fire first, as `FoldError::Decompress("zstd read failed")`), and zrip is
+about three to four times faster.
 
-- ruzstd accepts frames with a wrong content checksum, a wrong content size or
-  corrupt sequences, which C zstd (and zrip) refuse. zrip refuses them, so a
-  corrupt checksummed block is an error with zrip and wrong bytes with ruzstd.
-- A frame longer than `expected_len`: `decode` with ruzstd stops there, and with
-  zrip it's `FoldError::FileTooLarge`. (`decode_into` reports it with both.)
-- A skippable frame ahead of the frame in a block: ruzstd refuses it, zrip skips
-  it. (`decode_stream` skips them with both.)
-- A declared window over 128 MiB: ruzstd refuses it, zrip takes it up to 2 GiB,
-  because it decodes into the caller's buffer and doesn't allocate the window.
+## zstd frame checks
 
-Every frame that ruzstd accepted and zrip refused was refused by C zstd too
-(all 77 that weren't checksum failures, and a sample of 98 of the checksum
-ones). None that C zstd accepts was refused by zrip, and none that ruzstd refused
-was accepted by zrip except by the window rule above.
+ruzstd accepts frames that C zstd refuses: a content checksum that doesn't match,
+a content size the frame doesn't produce, a set reserved bit, and some corrupt
+sequences. Left alone, a damaged block comes back as wrong bytes with no error. So
+lamfold reads each frame itself before the decoder sees it (RFC 8878), for
+`decode`, `decode_into` and `decode_stream` alike, and with either decoder.
+
+What is refused, and why each is checkable without decoding:
+
+| Check | What it catches |
+| ----- | --------------- |
+| Content checksum | A wrong checksum, and any flipped bit in the data, tables or sequences of a frame that carries one (the `zstd` tool writes one by default). XXH64 is written in the crate and checked against the tool's own frames. |
+| Content size | A frame that decodes to other than the size its header declares, and a declared size over the caller's buffer or cap (refused before decoding) |
+| Header | The reserved descriptor bit; a dictionary id other than 0 (no dictionaries); a window over 128 MiB; a frame that is cut short anywhere |
+| Block headers | The reserved block type; any block over the block maximum (the smaller of the window and 128 KiB); a missing last block |
+| Compressed block | Reserved bits in the table-modes byte; a literals section or sequences header that runs past the block; bytes after a block with no sequences |
+
+The checks cost about 2 percent of a ruzstd decode (XXH64 runs at about 20 GiB/s,
+against 300 to 450 MiB/s for ruzstd), in one pass over the output as it is
+written, with no extra allocation. zrip checks the checksum itself, so lamfold
+doesn't hash twice with it. The UEFI release build grows by 2 KiB (x86_64) and
+1.5 KiB (aarch64) with ruzstd, and by 0.5 KiB and 1 KiB with zrip.
+
+**What the checks can't catch.** Anything only the decoder can see stays the
+decoder's to refuse, and ruzstd is more lenient than C zstd there. The one class
+found, in about 200,000 bit flips in 42 frames, is a Huffman-coded literals stream whose last
+bits aren't used the way C zstd requires: ruzstd decodes it, to bytes that can
+differ from the original, and C zstd refuses it ("Data corruption detected").
+A frame that carries a checksum catches it anyway (the checksum covers the
+output); a frame with no checksum doesn't, unless the flipped bits also change
+the size. In the sample, lamfold accepted 3 of about 200,000 flips, all in one frame
+with no checksum. Whether ruzstd accepts more of this kind (a bad offset, a bad
+FSE table) in frames with no checksum is for the fuzz target
+`fuzz_zstd_frame_checks` to find, and any it finds are listed here. **Write the
+frames with the content checksum on** if the data has to be trusted: the `zstd`
+tool does by default, and libzstd's one-shot call does not.
+With `codec-zstd-zrip` the decoder refuses that class too.
+
+What is deliberately accepted that C zstd's command line refuses: bytes after the
+last frame. A filesystem pads a compressed block to its own boundary, so
+`decode` and `decode_into` read the first frame and ignore the rest, and
+`decode_stream` returns how many bytes the frames took and leaves the rest for
+the caller. What lamfold refuses that C zstd's library accepts: a window over
+128 MiB (the library's one-shot call takes it; its command line refuses it
+without `--long`), the legacy formats v0.2 to v0.7 (magic 0xFD2FB522 to
+0xFD2FB527), and an input with no frame but skippable ones (C decodes it to no
+bytes).
+
+The evidence is `tests/zstd_frame_checks.rs` and its fixtures, and the
+`zstd_leniency` tool in `fuzz/tools`, which tabulates ruzstd, zrip, C zstd and
+lamfold on the same damaged frames.
 
 ## Reading into a buffer
 

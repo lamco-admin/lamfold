@@ -35,6 +35,46 @@ crate keeps its own changelog.
 
 ### Fixed
 
+- zstd frames are checked by lamfold itself, above the decoder, in one place
+  that `decode`, `decode_into` and `decode_stream` all go through. ruzstd
+  accepted frames that C zstd refuses, so a corrupt block could come back as
+  wrong bytes with no error. Of about 200,000 bit flips in 42 frames made by
+  `zstd` 1.5.7 (every bit of the small frames, a spread of the large ones),
+  ruzstd accepted 79,950 that C zstd refuses, and lamfold now accepts 3 of them
+  (see the README for those). The frame header and block headers are read with
+  bounded, checked code, and the decoder gets exactly the frame's bytes. Then:
+  the content checksum (the low 32 bits of XXH64, written in the crate, no new
+  dependency) must match the decoded bytes, the decoded size must equal the
+  declared content size, a set reserved bit in the frame header or in a
+  compressed block's table-modes byte is refused, so is a reserved block type, a
+  block over the block maximum (the smaller of the window and 128 KiB), a frame
+  that needs a dictionary, a skippable frame cut short and a window over 128
+  MiB. A declared content size over the caller's buffer or cap is refused before
+  any decoding. The hash runs over each piece of output as it is written, in
+  one pass with no extra allocation: XXH64 does about 20 GiB/s here, against
+  300 to 450 MiB/s for ruzstd, so the check costs about 2 percent of a decode.
+  The error is `FoldError::Corrupt` with one of `zstd_checksum`,
+  `zstd_content_size`, `zstd_reserved_bit`, `zstd_reserved_bits`, `zstd_block_type`,
+  `zstd_block_size`, `zstd_sequences_header`, `zstd_literals_size`, `zstd_magic`
+  or `zstd_truncated`; a window over the limit is `FoldError::Decompress`
+  (`zstd_window_too_large`) and a frame that needs a dictionary is
+  `FoldError::Unsupported` (`zstd_dictionary_required`).
+- With ruzstd, `decode` returns an error where it used to cut a frame at
+  `expected_len` without a word: a frame that decodes to more than the filesystem
+  recorded is corrupt, and a frame cut short can't have its checksum checked.
+  `decode_into` already did this, and so did zrip.
+- A skippable frame ahead of the frame is skipped by `decode` and `decode_into`
+  with ruzstd as well (it refused the block); `decode_stream` already skipped them.
+  An input that holds nothing but skippable frames is refused (`zstd_truncated`),
+  where C zstd decodes it to no bytes.
+- With `codec-zstd-zrip`, a declared window over 128 MiB is refused, as ruzstd
+  and C zstd's command line refuse it; zrip alone took up to 2 GiB. A
+  skippable frame cut short at the end of a stream is an error rather than
+  trailing bytes.
+- The two `lamfold-cpio` tests that need codec features (`compressed_main_archives_read`
+  and `compression_inside_compression_is_refused`) are gated on them, so
+  `cargo test --workspace --no-default-features` and each codec alone pass.
+
 - The legacy `.lzma` reader in `decode_stream` bounds the dictionary a header
   declares on its own terms, not by the caller's output cap. A header naming a
   dictionary of up to 4 GiB made the decoder try to allocate it. The first
@@ -131,13 +171,10 @@ crate keeps its own changelog.
   `unsafe`) in place of ruzstd, behind the same `decode`, `decode_into` and
   `decode_stream`. **zrip isn't packaged in Debian**, so the Debian and default
   builds stay on ruzstd; the feature needs Rust 1.89. The decoders agree on
-  every byte of 294 frames made by `zstd` 1.5.7. They differ on malformed or
-  unusual frames: ruzstd accepts a wrong content checksum, a wrong content size
-  and some corrupt sequences that C zstd and zrip refuse; with zrip, `decode`
-  reports a frame longer than `expected_len` where ruzstd cuts it, `decode`
-  skips a skippable frame ahead of the frame where ruzstd refuses it, and a
-  declared window of 128 MiB to 2 GiB is accepted where ruzstd refuses it. The
-  README lists them.
+  every byte of 294 frames made by `zstd` 1.5.7, and, since lamfold checks the
+  frame itself (see Fixed), on which damaged frames they refuse. They differ
+  only in the error they give, in how fast they are, and in the corrupt
+  Huffman streams the README lists, which zrip refuses and ruzstd doesn't.
 - `VerityDigest` compares in constant time (an in-house loop, no `subtle`
   dependency), builds from bytes or hex (`VerityDigest::new`, `from_hex`), and
   prints as lowercase hex (`{:x}`). `HashAlgorithm::digest_len`, `name` and
