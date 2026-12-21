@@ -318,3 +318,25 @@ fn a_single_archive_cut_short_is_refused() {
         }
     }
 }
+
+/// The kernel reads a record's name as a C string, so bytes after a NUL inside
+/// the name's size are ignored. Published 0.1.2 kept them in the name.
+#[test]
+fn a_name_ends_at_a_nul() {
+    let image = archive(&[
+        record(b"n1\0junk", FILE, b"kept\n"),
+        record(b"d\0/not/a/path", DIR, b""),
+    ]);
+    let mut fs = open(&image).unwrap();
+    assert_eq!(names(&mut fs, "/"), ["d", "n1"]);
+    assert_eq!(read(&mut fs, "/n1"), b"kept\n");
+}
+
+/// A NUL can end the trailer's name too.
+#[test]
+fn a_trailer_name_ends_at_a_nul_too() {
+    let mut image = record(b"a", FILE, b"a");
+    image.extend(record(b"TRAILER!!!\0x", 0, b""));
+    let mut fs = open(&image).unwrap();
+    assert_eq!(names(&mut fs, "/"), ["a"]);
+}

@@ -8,6 +8,8 @@ All notable changes to lamfold-cpio are documented here. The format is based on
 
 ### Fixed
 
+- A NUL inside a newc record's name ends the name, as the kernel reads it as a C
+  string. The bytes after it stayed in the name.
 - Input that isn't an archive is refused as `Corrupt("cpio_not_an_archive")`.
   `open` returned an empty tree for an empty input, zeros, text, and anything
   that wasn't a newc archive first, so a caller that skipped `probe` read a

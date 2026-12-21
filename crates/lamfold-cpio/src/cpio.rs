@@ -160,8 +160,13 @@ fn parse_record(archive: &[u8], at: usize, crc: bool) -> Result<(Record, usize)>
             return Err(FoldError::Corrupt("cpio_bad_crc"));
         }
     }
+    // The kernel reads a name as a C string, so a NUL inside namesize ends it.
+    let name_len = archive[name_start..name_end]
+        .iter()
+        .position(|&b| b == 0)
+        .unwrap_or(name_end - name_start);
     let record = Record {
-        name: (name_start, name_end - name_start),
+        name: (name_start, name_len),
         mode,
         inode: (devmajor, devminor, ino),
         nlink,
