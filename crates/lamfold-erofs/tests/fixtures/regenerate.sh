@@ -99,3 +99,8 @@ build refuse_metabox "$WORK/plain" -zzstd -m4096
 python3 "$FX/lz4-nopadding-tree.py" "$WORK/nopad" "$FX/lz4_nopadding.sha256"
 build lz4_legacy "$WORK/nopad" -zlz4 -E legacy-compress
 build lz4_dedupe "$WORK/nopad" -zlz4 -E dedupe
+
+# chunk_indexes.erofs (erofs-utils 1.9.4): 8-byte chunk indexes on a single
+# device, which 1.9 writes with -E force-chunk-indexes. 1.8.6 can't.
+python3 "$FX/chunk-indexes-tree.py" "$WORK/chunkidx" "$FX/chunk_indexes.sha256"
+build chunk_indexes "$WORK/chunkidx" --chunksize=8192 -E force-chunk-indexes

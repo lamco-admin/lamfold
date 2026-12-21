@@ -223,10 +223,14 @@ impl<S: BlockSource> Erofs<S> {
     }
 
     /// Read `off..end` of a chunk-based inode. Its `i_u` holds the chunk
-    /// format; the chunk table, 4-byte block addresses, follows the inode and
-    /// its xattrs, 4-byte aligned. A chunk at [`NULL_BLKADDR`] is a hole.
-    /// mkfs.erofs writes 8-byte chunk indexes only for chunks on a blob
-    /// device, so they're refused like extra devices.
+    /// format; the chunk table follows the inode and its xattrs, aligned to its
+    /// entry size: 4-byte block addresses, or 8-byte chunk indexes
+    /// (`mkfs.erofs -E force-chunk-indexes`, and chunks on a blob device). A chunk
+    /// whose address is all ones is a hole and reads as zeros.
+    ///
+    /// An 8-byte index carries a device id. A volume with no device table
+    /// (extra devices are refused at open) masks it to zero, as erofs-utils
+    /// does, so every chunk is on the one device.
     fn read_chunked(
         &mut self,
         raw_blkaddr: u32,
@@ -248,27 +252,48 @@ impl<S: BlockSource> Erofs<S> {
         if chunkbits > 40 {
             return Err(FoldError::Corrupt("erofs: implausible chunk size"));
         }
-        if format & CHUNK_INDEXES != 0 {
-            return Err(FoldError::Unsupported("erofs: chunk indexes not supported"));
-        }
+        let unit: u64 = if format & CHUNK_INDEXES != 0 { 8 } else { 4 };
         let chunk = 1u64 << chunkbits;
-        let table = (inline_off + 3) & !3;
+        let table = inline_off
+            .checked_add(unit - 1)
+            .map(|x| x & !(unit - 1))
+            .ok_or(FoldError::Corrupt("erofs: chunk table offset out of range"))?;
         let bs = self.block_size;
+        let short = || FoldError::Corrupt("erofs: read buffer shorter than its range");
         let mut p = off;
         while p < end {
             let idx = p / chunk;
             let within = p % chunk;
-            let seg_end = core::cmp::min(end, (idx + 1) * chunk);
+            let seg_end = idx
+                .checked_add(1)
+                .and_then(|i| i.checked_mul(chunk))
+                .map_or(end, |chunk_end| core::cmp::min(end, chunk_end));
             let n = (seg_end - p) as usize;
             let bo = (p - off) as usize;
-            let mut e = [0u8; 4];
-            self.src.read_at(table + idx * 4, &mut e)?;
-            let blkaddr = u32::from_le_bytes(e);
-            if blkaddr == NULL_BLKADDR {
-                buf[bo..bo + n].fill(0);
+            let seg = buf.get_mut(bo..bo.saturating_add(n)).ok_or_else(short)?;
+            let entry_pos = idx
+                .checked_mul(unit)
+                .and_then(|x| x.checked_add(table))
+                .ok_or(FoldError::Corrupt("erofs: chunk table offset out of range"))?;
+            let hole = if unit == 8 {
+                let mut e = [0u8; 8];
+                self.src.read_at(entry_pos, &mut e)?;
+                // Bytes 0..2 are the high half of a 48-bit address, which is
+                // refused above; 2..4 the device id, masked to zero.
+                let blkaddr = u32::from_le_bytes([e[4], e[5], e[6], e[7]]);
+                (blkaddr != NULL_BLKADDR).then_some(blkaddr)
             } else {
-                let disk = u64::from(blkaddr) * bs + within;
-                self.src.read_at(disk, &mut buf[bo..bo + n])?;
+                let mut e = [0u8; 4];
+                self.src.read_at(entry_pos, &mut e)?;
+                let blkaddr = u32::from_le_bytes(e);
+                (blkaddr != NULL_BLKADDR).then_some(blkaddr)
+            };
+            match hole {
+                None => seg.fill(0),
+                Some(blkaddr) => {
+                    let disk = offset_on_disk(u64::from(blkaddr) * bs, within)?;
+                    self.src.read_at(disk, seg)?;
+                }
             }
             p = seg_end;
         }

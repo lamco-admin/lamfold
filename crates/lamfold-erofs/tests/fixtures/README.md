@@ -11,7 +11,13 @@ something its bytes don't back, and the tests pin what the reader does about it.
 | Image | Claim | Test |
 | ----- | ----- | ---- |
 | `zstdshort3.erofs` | Three 4096-byte pclusters, the first zstd frame decodes to 1000 bytes | `erofs_hostile_zstd.rs` |
+| `chunkend.erofs` | A chunk-based file of `u64::MAX` bytes | `erofs_chunk_indexes.rs` |
 
 `lz4_legacy.erofs` and `lz4_dedupe.erofs` are real `mkfs.erofs` 1.8.6 images
 (`-E legacy-compress` and `-E dedupe`) of the tree `lz4-nopadding-tree.py` writes;
 `lz4_nopadding.sha256` lists each file's SHA-256, size and path.
+
+`chunk_indexes.erofs` is a real `mkfs.erofs` 1.9.4 image built with
+`--chunksize=8192 -E force-chunk-indexes` (8-byte chunk indexes on one device)
+from the tree `chunk-indexes-tree.py` writes; `chunk_indexes.sha256` lists each
+file's SHA-256, size and path.

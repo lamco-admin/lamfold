@@ -40,8 +40,19 @@ All notable changes to lamfold-erofs are documented here. The format is based on
   frame that yields more than expected, and the reader now insists on exactly the
   decoded length for every algorithm.
 
+- A read in the last chunk of a chunk-based file of near `u64::MAX` bytes no
+  longer overflows. The segment end `(idx + 1) * chunk` and the table offset
+  `idx * entry size` are checked, and a build with overflow checks panicked on
+  the first.
+
 ### Added
 
+- **8-byte chunk indexes on a single device.** erofs-utils 1.9 writes them with
+  `-E force-chunk-indexes`, and 0.1.3 refused every chunk-based file of such an
+  image with `Unsupported("erofs: chunk indexes not supported")`. The 0.1.3 notes
+  and the README said mkfs writes them only for chunks on a blob device, which
+  was wrong. The device id is masked to zero as in erofs-utils (volumes with
+  extra devices are still refused at open); 48-bit chunk indexes stay refused.
 - `ReadPolicy`, with `cache_bytes` (default 8 MiB: the decoded-pcluster cache,
   which always keeps the pcluster being read) and `max_decoded_bytes_per_call`
   (default unlimited), and `Erofs::open_with_policy`, `read_policy` and
