@@ -47,6 +47,18 @@ All notable changes to lamfold-erofs are documented here. The format is based on
 
 ### Security
 
+- **Composefs files whose data lives in the object store no longer read as
+  zeros.** A composefs image stores such a file as an inode of the right size with
+  no data blocks and marks it `overlay.metacopy` (`trusted.` or `user.`), with the
+  object's path in `overlay.redirect`. The reader never looked at xattrs, so
+  `read_at` returned zeros and `Ok`; with `mkcomposefs` 1.0.8, 18 files of the
+  test tree came back as zeros. `read_at` now returns
+  `Unsupported("erofs: file data is in an external object store ...")` for them,
+  and `Erofs::external_data(node)` returns an `ExternalData` with the redirect
+  (raw bytes, usually `/ab/cdef...`) so a caller can fetch the object itself.
+  Inline and shared xattrs and long name prefixes are understood for this; no other
+  xattr is exposed.
+
 - **A directory can no longer amplify a small image into gigabytes.** A
   chunk-based directory whose chunk table points every chunk at one real
   directory block listed 41 million entries (5 GB resident) from a 536 KB image.

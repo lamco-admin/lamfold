@@ -26,3 +26,8 @@ file's SHA-256, size and path.
 
 `hole_full.erofs` was edited after mkfs wrote it (a hole bit set in one index
 entry) and its superblock checksum recomputed, so it still opens.
+
+`composefs_small.erofs` is a real `mkcomposefs` 1.0.8 image (`--digest-store`)
+of the tree `composefs-tree.py` writes. Its `big.txt` and `sub/mid.bin` keep
+their data in the object store (`composefs-info ls` prints the object paths the
+tests compare against).

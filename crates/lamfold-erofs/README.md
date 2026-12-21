@@ -31,6 +31,7 @@ metadata here, anchor trust in lamfold's native fs-verity Merkle. Spec:
 | Block sizes from 512 bytes to 4 KiB | Read |
 | Chunk-based files (`mkfs.erofs --chunksize`) with a 4-byte block map or 8-byte chunk indexes on one device (`-E force-chunk-indexes`), holes as zeros | Read |
 | Compression configs after superblock extension slots | Read (0.1.3) |
+| Composefs images (`mkcomposefs`): Metadata, symlinks and files kept in the image read; a file whose data is in the object store (`overlay.metacopy`) is refused with `Unsupported`, and `Erofs::external_data` returns its `overlay.redirect` | Read, refused per file |
 | The shepherd: `MerkleVerifier` gates every data block read; tampered media fails with `VerifyFailed` | Done |
 | Fragments and all-fragments (Fedora's live images, lorax), compressed directories (`--zD`), the 48-bit layout, metabox, extra devices, unknown incompat features | Refused at open with `Unsupported` |
 | ztailpacking, interlaced pclusters, 48-bit chunk indexes, Linux 7.2's hole pclusters (no released erofs-utils writes them yet) | Refused per file with `Unsupported` |

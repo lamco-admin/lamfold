@@ -51,7 +51,9 @@ mod erofs;
 mod extent_cache;
 mod pcluster;
 mod policy;
+mod xattr;
 mod zmap;
 
 pub use erofs::Erofs;
 pub use policy::{ReadPolicy, DEFAULT_CACHE_BYTES};
+pub use xattr::ExternalData;

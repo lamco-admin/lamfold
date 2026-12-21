@@ -21,6 +21,7 @@ use crate::crc32c;
 use crate::extent_cache::ExtentCache;
 use crate::pcluster::{decode_extent, zeroed_buffer, DecodeContext};
 use crate::policy::ReadPolicy;
+use crate::xattr::{find_external_data, ExternalData, InlineXattrs, XattrAreas};
 use crate::zmap::ZGeometry;
 
 const SUPER_OFFSET: u64 = 1024;
@@ -29,7 +30,10 @@ const MAGIC: u32 = 0xE0F5_E1E2;
 // Superblock fields read at open, as offsets into the 128-byte superblock.
 const SB_CHECKSUM: usize = 4;
 const SB_FEATURE_COMPAT: usize = 8;
+const SB_XATTR_BLKADDR: usize = 44;
 const SB_FEATURE_INCOMPAT: usize = 80;
+const SB_XATTR_PREFIX_COUNT: usize = 91;
+const SB_XATTR_PREFIX_START: usize = 92;
 const SB_EXTRA_DEVICES: usize = 86;
 const SB_PACKED_NID: usize = 96;
 
@@ -98,6 +102,11 @@ struct ErofsInode {
     inline_off: u64,
     /// The compression map header, parsed on the first read of a compressed inode.
     zgeo: Option<ZGeometry>,
+    /// Where the inline xattr area starts and how long it is (0 for none).
+    xattr_off: u64,
+    xattr_size: u64,
+    /// Whether the file's data is outside the image, once checked.
+    external: Option<Option<ExternalData>>,
 }
 
 /// A mounted EROFS volume.
@@ -123,6 +132,7 @@ pub struct Erofs<S: BlockSource> {
     /// Where the compression configs start: after the superblock and its
     /// extension slots.
     compr_cfgs_off: u64,
+    xattr_areas: XattrAreas,
 }
 
 /// Both operands come from the image (a block address and a file offset up to
@@ -191,6 +201,9 @@ impl<S: BlockSource> Erofs<S> {
                 raw_blkaddr,
                 inline_off,
                 zgeo: None,
+                xattr_off: off + inode_size,
+                xattr_size,
+                external: None,
             },
         );
         Ok(())
@@ -571,6 +584,11 @@ impl<S: BlockSource> Erofs<S> {
             policy,
             decoded_in_call: 0,
             lzma_dict_size: None,
+            xattr_areas: XattrAreas {
+                shared_base: u64::from(le_u32(&sb, SB_XATTR_BLKADDR)?) * block_size,
+                prefix_table: u64::from(le_u32(&sb, SB_XATTR_PREFIX_START)?) * 4,
+                prefix_count: sb[SB_XATTR_PREFIX_COUNT],
+            },
             compr_cfgs_off: SUPER_OFFSET
                 + SB_BASE_SIZE
                 + u64::from(sb[SB_EXTSLOTS]) * SB_EXTSLOT_SIZE,
@@ -578,6 +596,32 @@ impl<S: BlockSource> Erofs<S> {
         me.parse_lzma_cfg()?;
         me.parse_inode(root_nid)?;
         Ok(me)
+    }
+
+    /// Whether the regular file `node` keeps its data outside the image, as a
+    /// composefs file does: marked `overlay.metacopy` and naming its object in
+    /// `overlay.redirect`. [`FoldFrontend::read_at`] refuses such a file with
+    /// `Unsupported`, because the inode alone reads as zeros; this returns the
+    /// redirect so a caller can fetch the bytes from the object store itself.
+    /// `None` for every other node.
+    pub fn external_data(&mut self, node: NodeId) -> Result<Option<ExternalData>> {
+        self.parse_inode(node)?;
+        let inode = self.inode(node)?;
+        if inode.kind != FileKind::Regular || inode.xattr_size == 0 {
+            return Ok(None);
+        }
+        if let Some(known) = &inode.external {
+            return Ok(known.clone());
+        }
+        let inline = InlineXattrs {
+            off: inode.xattr_off,
+            len: inode.xattr_size,
+        };
+        let found = find_external_data(&mut self.src, &self.xattr_areas, &inline)?;
+        if let Some(inode) = self.inodes.get_mut(&node) {
+            inode.external = Some(found.clone());
+        }
+        Ok(found)
     }
 
     /// The limits this volume reads under.
@@ -687,6 +731,11 @@ impl<S: BlockSource> FoldFrontend<S> for Erofs<S> {
         let size = inode.size;
         if off >= size {
             return Ok(0);
+        }
+        if self.external_data(node)?.is_some() {
+            return Err(FoldError::Unsupported(
+                "erofs: file data is in an external object store (overlay metacopy), see Erofs::external_data",
+            ));
         }
         let bs = self.block_size;
         let end = core::cmp::min(off.saturating_add(buf.len() as u64), size);

@@ -24,6 +24,13 @@ erofs-utils (https://git.kernel.org/pub/scm/linux/kernel/git/xiang/erofs-utils.g
             pclusters, 8 MiB LZMA dictionary) come from include/erofs_fs.h.
             Copyright (C) 2017-2021 HUAWEI, Inc. and Alibaba Cloud; MIT.
 
+composefs (https://github.com/containers/composefs), libcomposefs 1.0.8
+            (GPL-2.0-or-later OR Apache-2.0) was used as a tool: mkcomposefs built
+            the composefs_small.erofs test image, and the overlay xattr names the
+            reader recognizes (`overlay.metacopy`, `overlay.redirect` under the
+            `trusted.` and `user.` prefixes) come from its format. None of its
+            code is used.
+
 Permissive implementation consulted ONLY as an architecture reference and as a
 test oracle (never copied):
 
