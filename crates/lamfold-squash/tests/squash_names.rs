@@ -98,13 +98,13 @@ fn a_directory_cannot_contain_itself_or_an_ancestor() {
 
     // root/d/e/back -> d
     let mut img = Image::new();
-    let d = img.next_inode();
+    let e = img.next_inode();
     // Every inode here is an extended directory of the same length.
-    let e = d + 40;
-    let d_list = img.listing(&[entry("e", e, DIR)]);
-    assert_eq!(img.dir_inode(d_list), d);
+    let d = e + 40;
     let e_list = img.listing(&[entry("back", d, DIR)]);
     assert_eq!(img.dir_inode(e_list), e);
+    let d_list = img.listing(&[entry("e", e, DIR)]);
+    assert_eq!(img.dir_inode(d_list), d);
     let root = img.dir(&[entry("d", d, DIR)]);
     let img = img.finish(root);
     assert!(look(&img, "d/e").is_ok());

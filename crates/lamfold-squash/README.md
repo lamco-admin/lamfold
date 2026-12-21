@@ -49,9 +49,20 @@ before the offset is read. Finding the offset is up to the caller.
 
 A listing that holds `.`, `..`, a name with `/` or NUL, a name over 256 bytes or
 one name twice is `Corrupt`. A name that isn't UTF-8 is shown with U+FFFD in
-place of the bytes that aren't. The directories are held to a tree: Each is
-listed by one entry of one parent, so a volume can't describe a directory loop.
-Symlinks are followed by lamfold's resolver, which stops after 16.
+place of the bytes that aren't. Symlinks are followed by lamfold's resolver,
+which stops after 16.
+
+A volume can't describe a directory loop: A subdirectory's inode has to be
+written before its parent's, which a writer can't help doing, and `read_dir`
+refuses a listing that holds one directory twice. Two different directories
+that list the same one are read, since telling would take a memory of what was
+asked before. A node id is the inode, so a caller that walks a whole volume and
+keeps the ids it has visited sees the second listing and can stop there. Without
+that, a crafted image can give a walker a number of paths that doubles with each
+level.
+
+What a call returns depends on the image and its arguments, not on the calls
+before it or the size of the caches.
 
 `lookup` stops at the entry with the name and looks one further, so it refuses a
 name listed twice in a row, which is where a sorted listing puts both copies.
@@ -80,7 +91,6 @@ when a request first needs them and kept in caches bounded by bytes, and
 | Decoded fragment blocks kept | 4 MiB |
 | Entries in one directory | 1,048,576 |
 | Data blocks in one file | 16,777,216 |
-| Directories walked into | 1,048,576 |
 
 Each cache also keeps the block used last, whatever its cap. An xz block may
 declare no more dictionary than the block size (8 KiB for smaller blocks), so a

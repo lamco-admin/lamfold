@@ -11,8 +11,7 @@ All notable changes to lamfold-squash are documented here. The format is based o
 - `ReadPolicy`, `SquashFs::open_with_policy`, `SquashFs::read_policy` and
   `SquashFs::set_read_policy`: Byte caps for the metadata, data block and
   fragment block caches (1 MiB, 2 MiB and 4 MiB by default), a limit on the
-  entries of one directory (2^20), on the data blocks of one file (2^24) and on
-  the directories walked into (2^20).
+  entries of one directory (2^20) and on the data blocks of one file (2^24).
 - `SquashFs::attributes` and `Attributes`: A node's mode, uid, gid and
   modification time.
 - `OffsetSource` and `SquashFs::open_at`: Mount an image that starts at a byte
@@ -52,8 +51,9 @@ All notable changes to lamfold-squash are documented here. The format is based o
 - **Names are checked.** A listing that holds `.`, `..`, a name with `/` or NUL,
   a name over 256 bytes or the same name twice is `Corrupt`.
 - **A directory could list itself or an ancestor,** which gave a caller that
-  walks the tree endless paths. Each directory may be listed by one entry of one
-  parent, and an entry's type has to match its inode.
+  walks the tree endless paths. A subdirectory's inode has to be written before
+  its parent's, which every writer does, one listing may not hold a directory
+  twice, and an entry's type has to match its inode.
 - **An xz block may declare no more dictionary than the volume's blocks need**
   (the block size, or 8 KiB if that is larger), where it could declare 64 MiB.
   A compressor options block that states a dictionary of zero, a larger one or

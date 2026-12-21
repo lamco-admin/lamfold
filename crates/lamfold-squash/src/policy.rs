@@ -23,10 +23,6 @@ pub struct ReadPolicy {
     /// Most data blocks a file may claim. Reading a file that claims more fails
     /// with `FileTooLarge`; listing and stat don't depend on it.
     pub max_file_blocks: u64,
-    /// Most directories the volume may be walked into. Each one reached is
-    /// remembered, to keep the directories a tree; past the limit, listing or
-    /// searching a directory that holds a new one fails with `FileTooLarge`.
-    pub max_directories: usize,
 }
 
 /// Default for [`ReadPolicy::metadata_cache_bytes`]: 1 MiB, 128 metadata blocks.
@@ -48,10 +44,6 @@ pub const DEFAULT_MAX_DIR_ENTRIES: usize = 1 << 20;
 /// the 128 KiB block size mksquashfs defaults to and 64 GiB at 4 KiB.
 pub const DEFAULT_MAX_FILE_BLOCKS: u64 = 1 << 24;
 
-/// Default for [`ReadPolicy::max_directories`]: a million, tens of MiB of
-/// bookkeeping and far more than a live root holds.
-pub const DEFAULT_MAX_DIRECTORIES: usize = 1 << 20;
-
 impl Default for ReadPolicy {
     fn default() -> Self {
         Self {
@@ -60,7 +52,6 @@ impl Default for ReadPolicy {
             fragment_cache_bytes: DEFAULT_FRAGMENT_CACHE_BYTES,
             max_dir_entries: DEFAULT_MAX_DIR_ENTRIES,
             max_file_blocks: DEFAULT_MAX_FILE_BLOCKS,
-            max_directories: DEFAULT_MAX_DIRECTORIES,
         }
     }
 }
@@ -91,13 +82,6 @@ impl ReadPolicy {
     #[must_use]
     pub fn with_max_dir_entries(mut self, entries: usize) -> Self {
         self.max_dir_entries = entries;
-        self
-    }
-
-    /// Cap the directories walked into.
-    #[must_use]
-    pub fn with_max_directories(mut self, directories: usize) -> Self {
-        self.max_directories = directories;
         self
     }
 

@@ -18,9 +18,6 @@ pub(crate) struct Entry {
     /// `(inode block << 16) | offset`.
     pub(crate) inode_ref: u64,
     pub(crate) class: Class,
-    /// Where the entry starts in its listing, which is the same however the
-    /// listing was entered.
-    pub(crate) at: u64,
 }
 
 #[derive(Clone)]
@@ -105,7 +102,6 @@ impl Listing {
         if self.left < 8 {
             return Err(FoldError::Corrupt(SHORT));
         }
-        let at = self.len - self.left;
         let mut fixed = [0u8; 8];
         blocks.read_metadata(&mut self.cursor, &mut fixed)?;
         self.left -= 8;
@@ -127,7 +123,6 @@ impl Listing {
         Ok(Some(Entry {
             inode_ref: (self.start << 16) | u64::from(le_u16(&fixed, 0)?),
             class: Class::of_type(le_u16(&fixed, 4)?)?,
-            at,
         }))
     }
 }

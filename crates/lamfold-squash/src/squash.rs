@@ -26,7 +26,6 @@ use crate::inode::{read_inode, Body, Inode, NO_FRAGMENT};
 use crate::node::Class;
 use crate::policy::ReadPolicy;
 use crate::superblock::{check_xz_options, Superblock, MAGIC, SUPERBLOCK_LEN, XZ_OPTIONS_LEN};
-use crate::tree::DirectoryTree;
 
 struct Tables {
     inodes: u64,
@@ -46,7 +45,6 @@ pub struct SquashFs<S: BlockSource> {
     root: u64,
     policy: ReadPolicy,
     maps: BlockMaps,
-    tree: DirectoryTree,
     /// The last fragment table pointer read, as (table index, value).
     fragment_pointer: Option<(u64, u64)>,
     /// The same for the id table.
@@ -127,7 +125,6 @@ impl<S: BlockSource> SquashFs<S> {
             },
             policy,
             maps: BlockMaps::default(),
-            tree: DirectoryTree::default(),
             fragment_pointer: None,
             id_pointer: None,
         };
@@ -211,18 +208,22 @@ impl<S: BlockSource> SquashFs<S> {
         Ok(inode)
     }
 
-    /// The id of `entry` of the directory `dir`, refused if it would make
-    /// the directories anything but a tree.
-    fn child(&mut self, dir: NodeId, entry: &Entry) -> Result<NodeId> {
+    /// The id of `entry` of the directory `dir`, refused if the two can't be
+    /// parent and child.
+    ///
+    /// A directory's inode holds where its listing is, and the listing where its
+    /// entries' inodes are, so a writer has to have placed every subdirectory's
+    /// inode before the parent's. Holding to that order means no walk can come
+    /// back to a directory it's inside, and it takes nothing but the two
+    /// references, so the answer is the same whatever was asked before.
+    fn child(dir: NodeId, entry: &Entry) -> Result<NodeId> {
         if entry.class == Class::Directory {
             let (_, parent) = Class::split(dir)?;
-            self.tree.enter(
-                self.root,
-                parent,
-                entry.at,
-                entry.inode_ref,
-                self.policy.max_directories,
-            )?;
+            if entry.inode_ref >= parent {
+                return Err(FoldError::Corrupt(
+                    "squashfs: directory loop: a subdirectory is not written before its parent",
+                ));
+            }
         }
         Ok(entry.class.node(entry.inode_ref))
     }
@@ -436,7 +437,7 @@ impl<S: BlockSource> FoldFrontend<S> for SquashFs<S> {
         let Some(entry) = self.find(dir, name)? else {
             return Ok(None);
         };
-        self.child(dir, &entry).map(Some)
+        Self::child(dir, &entry).map(Some)
     }
 
     fn read_dir(&mut self, dir: NodeId, _cx: &mut SubstrateCtx<'_>) -> Result<Vec<DirEntry>> {
@@ -447,6 +448,7 @@ impl<S: BlockSource> FoldFrontend<S> for SquashFs<S> {
         let mut sorted = true;
         let mut seen = 0;
         let mut out = Vec::new();
+        let mut directories = BTreeSet::new();
         while let Some(entry) = listing.next(&mut self.blocks, &mut stored)? {
             self.count_entry(&mut seen)?;
             if sorted && seen > 1 {
@@ -456,11 +458,15 @@ impl<S: BlockSource> FoldFrontend<S> for SquashFs<S> {
                 sorted = stored > previous;
             }
             core::mem::swap(&mut previous, &mut stored);
+            // Directories can't be hard linked.
+            if entry.class == Class::Directory && !directories.insert(entry.inode_ref) {
+                return Err(FoldError::Corrupt("squashfs: directory listed twice"));
+            }
             out.try_reserve(1)
                 .map_err(|_| FoldError::Io("squashfs: out of memory"))?;
             out.push(DirEntry {
                 name: copy_name(&previous)?,
-                node: self.child(dir, &entry)?,
+                node: Self::child(dir, &entry)?,
                 kind: entry.class.kind(),
             });
         }
