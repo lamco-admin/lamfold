@@ -152,6 +152,23 @@ All notable changes to lamfold-erofs are documented here. The format is based on
 
 ### Fixed
 
+- A read's bytes or error no longer depend on the cache size or on what was
+  read before. A cached pcluster answered for any offset in the range it claimed,
+  but a corrupt index can claim a range and then say something else (or nothing
+  valid) for an offset inside it: A read after one of the file's start returned
+  `Ok` with data where the same read on a fresh mount returned `Corrupt`. The
+  index is now asked about every offset, and a cached pcluster is served only to
+  a lookup that names exactly the same extent. The last few index blocks are kept,
+  so this costs fewer reads of the source than before, not more.
+- A volume that had parsed 16384 inodes dropped its whole inode cache, including
+  inodes the current call was using, so a read of a fragment or metabox file could
+  fail with `NotFound`. The cache is now trimmed only between calls, and the
+  metabox inode stays.
+- `ReadPolicy::max_decoded_bytes_per_call` counts each pcluster a call uses, cached
+  or not. It counted only cache misses, so the same call failed with `FileTooLarge`
+  or succeeded depending on what was cached. The metabox is no longer counted.
+- Replacing an extra device's source with `attach_device` discards what was
+  decoded from the old one.
 - A plain LZ4 volume whose superblock bytes 84 and 85 happen to have bit 1 set
   opened as an LZMA volume. Without `COMPR_CFGS` those bytes are
   `lz4_max_distance` (mkfs writes 0xffff for larger blocks), not a bitmap of

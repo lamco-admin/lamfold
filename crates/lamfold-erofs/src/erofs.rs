@@ -9,7 +9,7 @@
 //! addresses) or one of the compressed layouts (see `zmap`). Directory data is
 //! an array of 12-byte dirents followed by their names.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -20,7 +20,7 @@ use lamfold::{
 
 use crate::crc32c;
 use crate::device::{self, DeviceInfo, ExtraDevice};
-use crate::extent_cache::ExtentCache;
+use crate::extent_cache::{ExtentCache, IndexWindow};
 use crate::pcluster::{decode_extent, zeroed_buffer, DecodeContext};
 use crate::policy::{CompressionAlgorithm, ReadPolicy};
 use crate::xattr::{find_external_data, Area, ExternalData, InlineXattrs, XattrAreas};
@@ -163,15 +163,20 @@ pub struct Erofs<S: BlockSource> {
     blkszbits: u8,
     meta_off: u64,
     root_nid: u64,
-    /// inode cache keyed by nid (parse once).
+    /// Inodes parsed so far, keyed by nid. Trimmed only between public calls,
+    /// so a call never loses an inode it's working on.
     inodes: BTreeMap<u64, ErofsInode>,
     /// Decoded pclusters, bounded by the policy's byte cap.
     extents: ExtentCache,
+    /// Recently read blocks of compression index.
+    index: IndexWindow,
     /// One pcluster's encoded blocks, reused between reads (at most 1 MiB).
     scratch: Vec<u8>,
     policy: ReadPolicy,
     /// Bytes decoded since the current public call began.
     decoded_in_call: u64,
+    /// The pclusters counted in `decoded_in_call`, as `(nid, start, length)`.
+    charged: BTreeSet<(u64, u64, u64)>,
     /// MicroLZMA window from `z_erofs_lzma_cfgs`, parsed once at open. `None` when
     /// the volume declares no LZMA or an unvalidated config `format`, which makes
     /// any LZMA-head inode surface a clean `Unsupported` rather than a guess.
@@ -221,7 +226,7 @@ impl<S: BlockSource> BlockSource for MetaView<'_, S> {
     }
 
     fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<()> {
-        self.fs.read_meta(self.in_box, offset, buf)
+        self.fs.read_index(self.in_box, offset, buf)
     }
 }
 
@@ -233,6 +238,80 @@ fn offset_on_disk(base: u64, delta: u64) -> Result<u64> {
 }
 
 impl<S: BlockSource> Erofs<S> {
+    /// Start a public call on `nid`: A fresh decode budget, and room in the
+    /// inode cache for the inodes the call parses. The metabox inode stays,
+    /// because metadata reads need it without naming it.
+    fn begin_call(&mut self, nid: u64) -> Result<()> {
+        self.reset_budget();
+        if self.inodes.len() >= INODE_CACHE_MAX {
+            let metabox = self.metabox.map(|(nid, _)| nid);
+            self.inodes.retain(|&nid, _| Some(nid) == metabox);
+        }
+        self.parse_inode(nid)
+    }
+
+    fn reset_budget(&mut self) {
+        self.decoded_in_call = 0;
+        self.charged.clear();
+    }
+
+    /// Count the pcluster `ext` of `nid` against the call's decode budget, once
+    /// per call and whether or not it's cached, so the cache can't decide
+    /// whether a read fits. The metabox is metadata and isn't counted.
+    fn charge(&mut self, nid: u64, ext: &Extent) -> Result<()> {
+        let max = self.policy.max_decoded_bytes_per_call;
+        if max == u64::MAX
+            || self.metabox.is_some_and(|(metabox, _)| metabox == nid)
+            || !self.charged.insert((nid, ext.la, ext.llen))
+        {
+            return Ok(());
+        }
+        self.decoded_in_call = self.decoded_in_call.saturating_add(ext.llen);
+        if self.decoded_in_call > max {
+            return Err(FoldError::FileTooLarge {
+                size: self.decoded_in_call,
+                max,
+            });
+        }
+        Ok(())
+    }
+
+    /// [`Self::read_meta`] through the index window.
+    fn read_index(&mut self, in_box: bool, off: u64, buf: &mut [u8]) -> Result<()> {
+        let limit = if in_box {
+            self.metabox.map_or(0, |(_, size)| size)
+        } else {
+            self.src.len()
+        };
+        let bs = self.block_size;
+        let mut done = 0;
+        while done < buf.len() {
+            let at = offset_on_disk(off, done as u64)?;
+            let start = at - at % bs;
+            let skip = (at - start) as usize;
+            if self.index.get(in_box, start).is_none() {
+                let mut block = Vec::new();
+                zeroed_buffer(&mut block, limit.saturating_sub(start).min(bs))?;
+                // A block that can't be read whole may still hold the bytes asked for.
+                if block.len() <= skip || self.read_meta(in_box, start, &mut block).is_err() {
+                    return self.read_meta(in_box, off, buf);
+                }
+                self.index.insert(in_box, start, block);
+            }
+            let Some(from) = self.index.get(in_box, start).and_then(|b| b.get(skip..)) else {
+                return self.read_meta(in_box, off, buf);
+            };
+            if from.is_empty() {
+                return self.read_meta(in_box, off, buf);
+            }
+            let out = buf.get_mut(done..).unwrap_or_default();
+            let n = from.len().min(out.len());
+            out[..n].copy_from_slice(&from[..n]);
+            done += n;
+        }
+        Ok(())
+    }
+
     fn parse_inode(&mut self, nid: u64) -> Result<()> {
         if self.inodes.contains_key(&nid) {
             return Ok(());
@@ -309,9 +388,6 @@ impl<S: BlockSource> Erofs<S> {
             .checked_add(inode_size)
             .and_then(|x| x.checked_add(xattr_size))
             .ok_or(FoldError::Corrupt("erofs: inode offset overflow"))?;
-        if self.inodes.len() >= INODE_CACHE_MAX {
-            self.inodes.clear();
-        }
         self.inodes.insert(
             nid,
             ErofsInode {
@@ -674,8 +750,8 @@ impl<S: BlockSource> Erofs<S> {
     }
 
     /// Read `off..end` of a compressed inode into `buf` a pcluster at a time:
-    /// Each pcluster that overlaps the range is decoded once (or found in the
-    /// cache), copied from, and left to the cache's eviction. A file's tail
+    /// Each pcluster the index names for an offset in the range is decoded (or
+    /// found in the cache), copied from, and left to the cache's eviction. A file's tail
     /// that lives in the packed inode is read from there instead.
     fn read_compressed(&mut self, nid: u64, off: u64, end: u64, buf: &mut [u8]) -> Result<()> {
         if !self.policy.allow_compressed {
@@ -686,32 +762,34 @@ impl<S: BlockSource> Erofs<S> {
         let geo = self.z_geometry(nid)?;
         let mut p = off;
         while p < end {
-            if self.extents.covering(nid, p).is_none() {
-                let mut cursor = self.inode(nid)?.zcursor;
-                let in_box = self.inode(nid)?.in_box;
-                let mapped = geo.map_extent(&mut MetaView { fs: self, in_box }, p, &mut cursor);
-                if let Some(inode) = self.inodes.get_mut(&nid) {
-                    inode.zcursor = cursor;
+            let mut cursor = self.inode(nid)?.zcursor;
+            let in_box = self.inode(nid)?.in_box;
+            let mapped = geo.map_extent(&mut MetaView { fs: self, in_box }, p, &mut cursor);
+            if let Some(inode) = self.inodes.get_mut(&nid) {
+                inode.zcursor = cursor;
+            }
+            let ext = mapped?;
+            if ext.origin == Origin::Hole {
+                if !self.policy.allow_experimental {
+                    return Err(FoldError::Unsupported(
+                        "erofs: hole pcluster refused by the read policy (allow_experimental)",
+                    ));
                 }
-                let ext = mapped?;
-                if ext.origin == Origin::Hole {
-                    if !self.policy.allow_experimental {
-                        return Err(FoldError::Unsupported(
-                            "erofs: hole pcluster refused by the read policy (allow_experimental)",
-                        ));
-                    }
-                    p = zero_hole(&ext, p, end, off, buf)?;
-                    continue;
-                }
-                if ext.origin == Origin::Fragment {
-                    p = self.read_fragment(nid, &ext, p, end, off, buf)?;
-                    continue;
-                }
+                p = zero_hole(&ext, p, end, off, buf)?;
+                continue;
+            }
+            if ext.origin == Origin::Fragment {
+                p = self.read_fragment(nid, &ext, p, end, off, buf)?;
+                continue;
+            }
+            self.charge(nid, &ext)?;
+            if self.extents.get(nid, &ext).is_none() {
                 self.decode_extent_into_cache(nid, &ext)?;
             }
-            let (la, data) = self
+            let la = ext.la;
+            let data = self
                 .extents
-                .covering(nid, p)
+                .get(nid, &ext)
                 .ok_or(FoldError::Corrupt("erofs: decode cache miss"))?;
             let from = usize::try_from(p - la)
                 .map_err(|_| FoldError::Corrupt("erofs: decoded offset out of range"))?;
@@ -787,13 +865,6 @@ impl<S: BlockSource> Erofs<S> {
                 ));
             }
         }
-        self.decoded_in_call = self.decoded_in_call.saturating_add(ext.llen);
-        if self.decoded_in_call > self.policy.max_decoded_bytes_per_call {
-            return Err(FoldError::FileTooLarge {
-                size: self.decoded_in_call,
-                max: self.policy.max_decoded_bytes_per_call,
-            });
-        }
         // A pcluster's blocks may run past the end of a source that stops at the
         // last compressed byte; the stream is right-aligned or padded, so what
         // remains is what the decoder needs.
@@ -829,7 +900,7 @@ impl<S: BlockSource> Erofs<S> {
             });
         self.scratch = span;
         decoded?;
-        self.extents.insert(nid, ext.la, out);
+        self.extents.insert(nid, *ext, out);
         Ok(())
     }
 
@@ -967,6 +1038,8 @@ impl<S: BlockSource> Erofs<S> {
             scratch: Vec::new(),
             policy,
             decoded_in_call: 0,
+            charged: BTreeSet::new(),
+            index: IndexWindow::default(),
             lzma_dict_size: None,
             xattr_areas: XattrAreas {
                 shared_base: u64::from(le_u32(&sb, SB_XATTR_BLKADDR)?) * block_size,
@@ -1028,7 +1101,7 @@ impl<S: BlockSource> Erofs<S> {
     /// redirect so a caller can fetch the bytes from the object store itself.
     /// `None` for every other node.
     pub fn external_data(&mut self, node: NodeId) -> Result<Option<ExternalData>> {
-        self.parse_inode(node)?;
+        self.begin_call(node)?;
         let inode = self.inode(node)?;
         if inode.kind != FileKind::Regular || inode.xattr_size == 0 {
             return Ok(None);
@@ -1118,7 +1191,14 @@ impl<S: BlockSource> Erofs<S> {
             ));
         }
         dev.src = Some(src);
+        // A replaced source mustn't be answered for from what the old one held.
+        self.forget_decoded();
         Ok(())
+    }
+
+    fn forget_decoded(&mut self) {
+        self.extents.clear();
+        self.index.clear();
     }
 
     /// The limits this volume reads under.
@@ -1129,7 +1209,7 @@ impl<S: BlockSource> Erofs<S> {
     /// Change the limits; a smaller cache cap takes effect at once.
     pub fn set_read_policy(&mut self, policy: ReadPolicy) {
         // Pclusters decoded under the old policy mustn't outlive a tighter one.
-        self.extents.clear();
+        self.forget_decoded();
         self.extents.set_cap(policy.cache_bytes);
         self.policy = policy;
     }
@@ -1168,8 +1248,7 @@ impl<S: BlockSource> FoldFrontend<S> for Erofs<S> {
     }
 
     fn read_dir(&mut self, dir: NodeId, _cx: &mut SubstrateCtx<'_>) -> Result<Vec<DirEntry>> {
-        self.decoded_in_call = 0;
-        self.parse_inode(dir)?;
+        self.begin_call(dir)?;
         let inode = self.inode(dir)?;
         if inode.kind != FileKind::Directory {
             return Err(FoldError::NotDirectory);
@@ -1205,7 +1284,7 @@ impl<S: BlockSource> FoldFrontend<S> for Erofs<S> {
     }
 
     fn metadata(&mut self, node: NodeId, _cx: &mut SubstrateCtx<'_>) -> Result<Metadata> {
-        self.parse_inode(node)?;
+        self.begin_call(node)?;
         let inode = self.inode(node)?;
         Ok(Metadata {
             kind: inode.kind,
@@ -1221,8 +1300,7 @@ impl<S: BlockSource> FoldFrontend<S> for Erofs<S> {
         buf: &mut [u8],
         cx: &mut SubstrateCtx<'_>,
     ) -> Result<usize> {
-        self.decoded_in_call = 0;
-        self.parse_inode(node)?;
+        self.begin_call(node)?;
         let inode = self.inode(node)?;
         if inode.kind == FileKind::Directory {
             return Err(FoldError::IsDirectory);
@@ -1236,6 +1314,9 @@ impl<S: BlockSource> FoldFrontend<S> for Erofs<S> {
                 "erofs: file data is in an external object store (overlay metacopy), see Erofs::external_data",
             ));
         }
+        // Looking for the redirect may have decoded xattr prefixes, which an
+        // earlier call may have done already.
+        self.reset_budget();
         let bs = self.block_size;
         let end = core::cmp::min(off.saturating_add(buf.len() as u64), size);
         let mut block = Vec::new();
@@ -1270,8 +1351,7 @@ impl<S: BlockSource> FoldFrontend<S> for Erofs<S> {
     }
 
     fn read_link(&mut self, node: NodeId, _cx: &mut SubstrateCtx<'_>) -> Result<Option<Vec<u8>>> {
-        self.decoded_in_call = 0;
-        self.parse_inode(node)?;
+        self.begin_call(node)?;
         let inode = self.inode(node)?;
         if inode.kind != FileKind::Symlink {
             return Ok(None);

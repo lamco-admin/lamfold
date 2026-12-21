@@ -128,7 +128,7 @@ enum Tail {
 
 /// One pcluster as the map yields it: its logical range, its place on disk, and
 /// how to decode it.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Extent {
     /// Logical offset where the decoded bytes start.
     pub la: u64,
