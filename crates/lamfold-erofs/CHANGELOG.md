@@ -40,6 +40,10 @@ All notable changes to lamfold-erofs are documented here. The format is based on
   `Corrupt`, because no oracle can build one and the format names no limit; the
   kernel only mounts block sizes up to its page size, which doesn't bind a boot
   reader.
+- `examples/walk.rs` and `tests/fixtures/corpus.sh`: the walker prints every
+  node of an image (kind, mode, size, SHA-256, symlink target) in the format of
+  `tree-manifest.py`, and the script builds the images of 44 option sets with the
+  mkfs.erofs builds you give it and diffs the two. Run it before a release.
 - Deduplicated (`-E dedupe`) pclusters read for every algorithm. They decode to
   more bytes than a file uses, and the reader insisted on its own length: LZ4 was
   fixed earlier in this release, and deflate, zstd and lzma failed with

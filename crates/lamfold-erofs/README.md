@@ -55,11 +55,13 @@ does the same, and an image that sets it reads as it does with it clear.
 Nothing on the refused list is misread: An image that uses one of them fails to
 open, or the file that uses it fails to read, with a typed error.
 
-Tested against images from erofs-utils 1.8.6 and 1.9.4: Every option above
-over a mixed tree, a tree of real executables (which exposed a silent LZ4 misread
+Tested against images from erofs-utils 1.8.6 and 1.9.4 (and 1.9.4 built for
+64 KiB blocks): Every option above over a mixed tree, a tree of real executables (which exposed a silent LZ4 misread
 in 0.1.1), files whose inline xattrs put the index on a 32-byte boundary, and
 smaller blocks. The committed fixtures and the script that builds them are in
-`tests/fixtures/`.
+`tests/fixtures/`, and `tests/fixtures/corpus.sh` rebuilds a wider set of images
+with the mkfs.erofs you point it at and diffs every listing, hash and symlink
+target against the source tree.
 
 ## Limits for untrusted media
 

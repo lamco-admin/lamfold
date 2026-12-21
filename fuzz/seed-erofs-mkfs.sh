@@ -41,3 +41,14 @@ build chunk --chunksize=8192
 build chunk-indexes --chunksize=8192 -E force-chunk-indexes
 build ztailpacking -zlz4 -E ztailpacking
 build plain
+build lz4-fragments -zlz4 -E fragments
+build lzma-allfrag -zlzma -C16384 -E all-fragments,fragdedupe=inode
+build zt-lz4hc -zlz4hc -E ztailpacking
+build fragments-dedupe-zt -zlz4hc,12 -C16384 -E fragments,dedupe,ztailpacking
+build zstd-fragments -zzstd -E fragments
+# Blocks above 4 KiB need a mkfs.erofs built with MAX_BLOCK_SIZE=65536.
+build lz4-b8k -zlz4 -b8192
+build zstd-b16k -zzstd -b16384
+build frag-b16k -zlz4 -E fragments -b16384
+build lzma-b64k -zlzma -b65536
+build lz4-b64k -zlz4 -b65536 -E fragments

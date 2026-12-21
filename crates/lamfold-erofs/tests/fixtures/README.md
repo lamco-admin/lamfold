@@ -31,3 +31,33 @@ entry) and its superblock checksum recomputed, so it still opens.
 of the tree `composefs-tree.py` writes. Its `big.txt` and `sub/mid.bin` keep
 their data in the object store (`composefs-info ls` prints the object paths the
 tests compare against).
+
+## Fragments, ztailpacking, dedupe and large blocks
+
+`frag_*.erofs`, `dedupe_deflate.erofs` and `dedupe_lzma.erofs` are real
+`mkfs.erofs` images (1.8.6, and 1.9.4 for `frag_zstd`) of the trees
+`fragments-tree.py` writes; `fragments.sha256` and `partial.sha256` list each
+file's SHA-256, size and path. `regenerate-fragments.sh` has the options of each:
+`-E ztailpacking`, `-E fragments`, `-E all-fragments,fragdedupe=inode`,
+OpenWrt's `-E fragments,dedupe,ztailpacking`, and `-E dedupe`.
+
+`blk8k_*`, `blk16k_*`, `blk32k_*` and `blk64k_*` are 1.9.4 images with the
+block size in their name, built by `regenerate-blocks.sh`. They need an
+erofs-utils built with `./configure MAX_BLOCK_SIZE=65536`, because the packaged
+tool refuses blocks above 4 KiB. The trees come from `blocks-tree.py`
+(`blocks.sha256` for 8 and 16 KiB, `blocks-large.sha256` for 32 and 64 KiB).
+
+`names_*.erofs`, `dirblkbits_set.erofs` and `lz4_distance.erofs` are assembled
+by `craft-hostile.py names-fixtures`: directory names with a NUL, a slash and
+bytes that aren't UTF-8, a superblock with `dirblkbits` set, and an LZ4 volume
+whose `lz4_max_distance` has bit 1 set and whose bytes after the superblock
+look like an LZMA config.
+
+All of these images are committed as written (about 4 MB together; the large
+blocks are mostly zero padding that git stores compressed).
+
+`corpus.sh` is the wider regression run: It builds the images of 44
+option sets from the same trees with whichever mkfs.erofs builds you give it,
+walks each with `examples/walk.rs` and diffs the listing, every file's SHA-256
+and every symlink target against `tree-manifest.py` of the source tree. Run it
+before a release.
