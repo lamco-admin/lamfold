@@ -78,7 +78,25 @@ jobs:
         with:
           toolchain: ${{ env.MSRV }}
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --workspace --all-features
+      # Everything but `codec-zstd-zrip`, which needs a newer Rust than the MSRV
+      # (the `zrip` job covers it). A new lamfold feature has to be added here.
+      - name: build the frontends (all features)
+        run: cargo build --workspace --all-features --exclude lamfold
+      - name: build lamfold (all features but codec-zstd-zrip)
+        run: >
+          cargo build -p lamfold --features
+          std,verify,codec-deflate,codec-lz4,codec-zstd,codec-xz,codec-lzo
+
+  zrip:
+    # The opt-in decoder needs Rust 1.89. The `test` job has it on next to
+    # ruzstd; this one builds and tests it as the only zstd decoder.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p lamfold --no-default-features --features codec-zstd-zrip
+      - run: cargo test -p lamfold --no-default-features --features codec-zstd-zrip
 
   no-std:
     # The stack's reason to exist: every member must build with no std. A

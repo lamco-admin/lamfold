@@ -62,7 +62,7 @@ filesystem records an exact one.
 | `codec-zstd` | yes | zstd frames (`ruzstd`) |
 | `codec-xz` | yes | xz, legacy `.lzma` and MicroLZMA (`lzma-rust2`) |
 | `codec-lzo` | yes | LZO1X blocks (`lzokay`) |
-| `codec-zstd-zrip` | **no** | **Experimental.** zstd through `zrip` in place of `ruzstd` (see below) |
+| `codec-zstd-zrip` | **no** | **Experimental.** zstd through `zrip` in place of `ruzstd`. Needs Rust 1.89 (see below) |
 
 ### `codec-zstd-zrip` (experimental, off by default)
 
