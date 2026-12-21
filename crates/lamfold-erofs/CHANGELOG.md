@@ -37,7 +37,9 @@ All notable changes to lamfold-erofs are documented here. The format is based on
   source tree. `fsck.erofs` of 1.9.4 is wrong on these (6 of 41 agree with the
   tree); that of `dev` agrees except on ztailpacking, so the tree was the oracle.
   Hand-built images (labeled) cover an inline tail and a chunk table in the box.
-  Xattrs split between the box and the main device are `Unsupported` per file.
+  Xattrs are read where the volume keeps each area: The inline entries with the
+  inode, the shared area in the box only with `SHARED_EA_IN_METABOX`, and the long
+  prefix table plain, in the box or in the packed inode as erofs-utils does.
 - **Hole pclusters in the legacy index** (`Z_EROFS_LI_HOLE`, bit 14 of a HEAD
   entry, Linux 7.2) read as zeros over the pcluster's range instead of failing.
   SPEC-CONSISTENT, NOT TOOL-VERIFIED: No released erofs-utils writes them and the

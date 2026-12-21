@@ -23,7 +23,7 @@ use crate::device::{self, DeviceInfo, ExtraDevice};
 use crate::extent_cache::ExtentCache;
 use crate::pcluster::{decode_extent, zeroed_buffer, DecodeContext};
 use crate::policy::{CompressionAlgorithm, ReadPolicy};
-use crate::xattr::{find_external_data, ExternalData, InlineXattrs, XattrAreas};
+use crate::xattr::{find_external_data, Area, ExternalData, InlineXattrs, XattrAreas};
 use crate::zmap::{Cursor, Extent, Origin, ZGeometry, LC_PLAIN};
 
 const SUPER_OFFSET: u64 = 1024;
@@ -64,6 +64,8 @@ const NID_MASK: u64 = NID_METABOX_BIT - 1;
 const COMPAT_SB_CHKSUM: u32 = 0x0000_0001;
 /// `feature_compat` bit 3: The shared xattr area is in the metabox.
 const COMPAT_SHARED_EA_IN_METABOX: u32 = 0x0000_0008;
+/// `feature_compat` bit 4: The long xattr prefixes are stored plain on the main device.
+const COMPAT_PLAIN_XATTR_PFX: u32 = 0x0000_0010;
 /// `Z_EROFS_LZMA_MAX_DICT_SIZE` in `erofs_fs.h`: eight times the 1 MiB pcluster
 /// cap. A larger LZMA dictionary in the superblock config is corrupt.
 const LZMA_MAX_DICT_SIZE: u32 = 8 << 20;
@@ -354,6 +356,38 @@ impl<S: BlockSource> Erofs<S> {
             return Err(FoldError::Corrupt("erofs: short read of the metabox"));
         }
         Ok(())
+    }
+
+    /// Read from where `area` of an inode (in the metabox or not) is kept.
+    fn read_xattr(&mut self, area: Area, in_box: bool, off: u64, buf: &mut [u8]) -> Result<()> {
+        match area {
+            Area::Inline => self.read_meta(in_box, off, buf),
+            Area::Shared => {
+                self.read_meta(self.compat & COMPAT_SHARED_EA_IN_METABOX != 0, off, buf)
+            }
+            // The long prefixes are plain on the main device with PLAIN_XATTR_PFX;
+            // else they are data of the metabox, or failing that of the packed
+            // inode, if the volume has one (erofs_xattr_prefixes_init).
+            Area::Prefixes => {
+                if self.compat & COMPAT_PLAIN_XATTR_PFX != 0 {
+                    return self.read_meta(false, off, buf);
+                }
+                if self.metabox.is_some() {
+                    return self.read_meta(true, off, buf);
+                }
+                let Some(packed) = self.packed_nid else {
+                    return self.read_meta(false, off, buf);
+                };
+                self.parse_inode(packed)?;
+                let n = self.read_inode_data(packed, off, buf)?;
+                if n != buf.len() {
+                    return Err(FoldError::Corrupt(
+                        "erofs: short read of the xattr prefixes",
+                    ));
+                }
+                Ok(())
+            }
+        }
     }
 
     /// Where data at `pa` is: `device_id` 0 is the unified address space, in
@@ -1007,16 +1041,10 @@ impl<S: BlockSource> Erofs<S> {
             len: inode.xattr_size,
         };
         let in_box = inode.in_box;
-        // The inline entries and the shared area are read from one place. A
-        // volume that splits them (inline in the metabox, shared on the main
-        // device, or the reverse) isn't read.
-        if in_box != (self.compat & COMPAT_SHARED_EA_IN_METABOX != 0) {
-            return Err(FoldError::Unsupported(
-                "erofs: xattrs split between the metabox and the main device not supported",
-            ));
-        }
         let areas = self.xattr_areas;
-        let found = find_external_data(&mut MetaView { fs: self, in_box }, &areas, &inline)?;
+        let mut read =
+            |area: Area, off: u64, buf: &mut [u8]| self.read_xattr(area, in_box, off, buf);
+        let found = find_external_data(&mut read, &areas, &inline)?;
         if let Some(inode) = self.inodes.get_mut(&node) {
             inode.external = Some(found.clone());
         }

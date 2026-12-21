@@ -277,3 +277,65 @@ fn hand_built_policy_is_unaffected_by_the_box() {
     let fs = Erofs::open_with_policy(SliceSource::new(&v.img), ReadPolicy::default());
     assert!(fs.is_ok());
 }
+
+/// A root and a file `f` in the box. The file's xattrs are either inline
+/// `trusted.overlay.metacopy`, or one id naming that entry at the start of the
+/// shared area, which is on the main device (`COMPAT_SHARED_EA_IN_METABOX` is
+/// clear, so the inline entries and the shared area are in different places).
+fn xattr_volume(shared: bool) -> Vec<u8> {
+    let mut b = Builder::new(12, 1, INCOMPAT_48BIT | INCOMPAT_METABOX, Vec::new());
+    // trusted (index 4) "overlay.metacopy", no value.
+    let mut entry = vec![16u8, 4, 0, 0];
+    entry.extend_from_slice(b"overlay.metacopy");
+    let mut area = vec![0u8; 12];
+    let icount = if shared {
+        area[4] = 1;
+        area.extend_from_slice(&0u32.to_le_bytes());
+        let blk = b.data_blocks(&entry);
+        b.patch_sb(44, &blk.to_le_bytes());
+        2u16
+    } else {
+        area.extend_from_slice(&entry);
+        1 + (entry.len() / 4) as u16
+    };
+    let mut f = inode(S_IFREG | 0o644, 3, 2, 0, &[area, b"abc".to_vec()].concat());
+    put(&mut f, 2, &icount.to_le_bytes());
+    let mut boxed = vec![0u8; 10 * 32];
+    boxed.extend_from_slice(&f);
+    let dir = dir_bytes(&[("f", BOX | 10)]);
+    let root = inode(S_IFDIR | 0o755, dir.len() as u32, 2, 0, &dir);
+    boxed[..root.len()].copy_from_slice(&root);
+    let box_blk = b.data_blocks(&boxed);
+    let metabox = b.inode(
+        false,
+        S_IFREG | 0o644,
+        boxed.len() as u64,
+        FLAT_PLAIN,
+        box_blk,
+        &[],
+    );
+    b.patch_sb(13, &[1]);
+    b.patch_sb(128, &metabox.to_le_bytes());
+    b.patch_sb(112, &BOX.to_le_bytes());
+    b.root_nid = 0;
+    b.finish()
+}
+
+#[test]
+fn hand_built_xattrs_in_the_box_find_the_metacopy_marker() {
+    for shared in [false, true] {
+        let img = xattr_volume(shared);
+        with_cx(|cx| {
+            let mut fs = Erofs::open(SliceSource::new(&img), cx).unwrap();
+            let root = fs.root();
+            let f = fs.lookup(root, "f", cx).unwrap().unwrap();
+            assert!(fs.external_data(f).unwrap().is_some(), "shared={shared}");
+            let mut buf = [0u8; 3];
+            let r = fs.read_at(f, 0, &mut buf, cx);
+            assert!(
+                matches!(r, Err(FoldError::Unsupported(m)) if m.contains("object store")),
+                "{r:?}"
+            );
+        });
+    }
+}
