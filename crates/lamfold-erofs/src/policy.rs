@@ -20,7 +20,8 @@ pub struct ReadPolicy {
     /// [`ReadPolicy::with_cache_bytes`].
     pub cache_bytes: usize,
     /// Most bytes one call (`read_at`, `read_dir`, `read_link`) may decode.
-    /// A call that needs more fails with `FileTooLarge`.
+    /// A call that needs more fails with `FileTooLarge`. Each pcluster a call
+    /// uses counts once, cached or not; the metabox doesn't count.
     pub max_decoded_bytes_per_call: u64,
     /// Most entries one directory listing may return. A listing beyond it fails
     /// with `FileTooLarge`.
