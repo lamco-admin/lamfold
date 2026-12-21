@@ -14,8 +14,9 @@
 //! Scope: superblock, compact and extended inodes, `FLAT_PLAIN`, `FLAT_INLINE`
 //! and chunk-based data, directories, symlinks, and compressed files (full and
 //! compact indexes, big pclusters; LZ4, LZMA, DEFLATE and zstd behind their
-//! features). What it refuses is listed in the README; each refusal is a typed
-//! error, never a misread.
+//! features), including ztailpacking, fragments with the packed inode,
+//! interlaced plain pclusters and deduplicated pclusters. What it refuses is
+//! listed in the README; each refusal is a typed error, never a misread.
 //!
 //! ## How a compressed read works
 //!
@@ -34,6 +35,15 @@
 //! first, so reading a file front to back decodes each pcluster once and holds
 //! about one pcluster plus the cache, and a block-sized read at the end of a
 //! large file doesn't decode the rest.
+//!
+//! Three layouts keep part of a file somewhere else. A ztailpacking file's last
+//! pcluster sits inline after its index, `plen` bytes at a byte position instead
+//! of whole blocks. A fragment, the tail of a file or with `-E all-fragments` the
+//! whole file, is a range of the packed inode, a regular file the superblock
+//! names; reading it is a read of that file at an offset, through the same
+//! decoder and cache. The packed inode can't hold fragments itself, so nesting
+//! stops at one level. An interlaced plain pcluster is one block rotated by the
+//! extent's offset in it.
 //!
 //! Derived only from the public EROFS on-disk format — the kernel header
 //! `fs/erofs/erofs_fs.h` is itself **SPDX MIT**, so it is referenced directly;

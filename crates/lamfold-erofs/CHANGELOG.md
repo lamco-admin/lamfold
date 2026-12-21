@@ -6,6 +6,35 @@ All notable changes to lamfold-erofs are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **ztailpacking, fragments and the packed inode, interlaced plain pclusters.**
+  These were refused (fragments at open, the other per file); they read now.
+  Fedora's live images (`-E all-fragments,fragdedupe=inode`), OpenWrt's
+  (`-E fragments,dedupe,ztailpacking`) and archiso's (`-E ztailpacking`) use them.
+  - ztailpacking: A file whose header says its last pcluster is inline reads it
+    from where the index of its last lcluster ends, as `h_idata_size` bytes.
+  - Fragments: A file's tail, or with `all-fragments` the whole file (the header's
+    top bit), is a range of the packed inode named by the superblock's
+    `packed_nid`. Reading one reads that inode at an offset through the same
+    bounded decoder and cache, so a fragment in a compressed packed inode costs
+    one of its pclusters. The packed inode can't hold fragments, so nesting is one
+    deep whatever the image says; a fragment past the packed inode's end, or one
+    on a volume with no packed inode, is `Corrupt`.
+  - Interlaced pclusters: A plain pcluster of an `-E fragments` image is its
+    block rotated by the extent's offset in the block, and is un-rotated on read.
+    It applies only when the pcluster's address and length are block aligned, the
+    kernel's rule since CVE-2026-43166.
+  - Compressed directories (`--zD`) read as well, since mkfs stores them through
+    fragments.
+- Deduplicated (`-E dedupe`) pclusters read for every algorithm. They decode to
+  more bytes than a file uses, and the reader insisted on its own length: LZ4 was
+  fixed earlier in this release, and deflate, zstd and lzma failed with
+  `Corrupt` or `Decompress` (13 of 338 files of a tailtree image with deflate,
+  one with lzma). The decoder is now given room for the longer stream and the file
+  takes its start; lzma needs the substrate's new
+  `microlzma_block_decode_prefix_into_with_dict_limit`.
+
 ### Changed
 
 - **Compressed files are read a pcluster at a time.** A read maps its offset to

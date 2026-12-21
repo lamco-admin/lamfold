@@ -33,8 +33,9 @@ metadata here, anchor trust in lamfold's native fs-verity Merkle. Spec:
 | Compression configs after superblock extension slots | Read (0.1.3) |
 | Composefs images (`mkcomposefs`): Metadata, symlinks and files kept in the image read; a file whose data is in the object store (`overlay.metacopy`) is refused with `Unsupported`, and `Erofs::external_data` returns its `overlay.redirect` | Read, refused per file |
 | The shepherd: `MerkleVerifier` gates every data block read; tampered media fails with `VerifyFailed` | Done |
-| Fragments and all-fragments (Fedora's live images, lorax), compressed directories (`--zD`), the 48-bit layout, metabox, extra devices, unknown incompat features | Refused at open with `Unsupported` |
-| ztailpacking, interlaced pclusters, 48-bit chunk indexes, Linux 7.2's hole pclusters (no released erofs-utils writes them yet) | Refused per file with `Unsupported` |
+| ztailpacking (`-E ztailpacking`, a file's last pcluster inline in its metadata), fragments and the packed inode (`-E fragments`, `all-fragments`, `fragdedupe`: file tails or whole small files in one hidden file, which may itself be compressed), plain pclusters stored interlaced, and deduplicated pclusters (`-E dedupe`) for every algorithm | Read (`--zD` compressed directories too) |
+| The 48-bit layout, metabox, extra devices, unknown incompat features | Refused at open with `Unsupported` |
+| 48-bit chunk indexes, encoded extents, Linux 7.2's hole pclusters (no released erofs-utils writes them yet) | Refused per file with `Unsupported` |
 
 Compressed files are read a pcluster at a time: A read decodes only the
 pclusters it needs into buffers held to the format's caps (1 MiB encoded, 12 MiB

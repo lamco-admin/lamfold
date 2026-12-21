@@ -23,7 +23,7 @@ use crate::extent_cache::ExtentCache;
 use crate::pcluster::{decode_extent, zeroed_buffer, DecodeContext};
 use crate::policy::{CompressionAlgorithm, ReadPolicy};
 use crate::xattr::{find_external_data, ExternalData, InlineXattrs, XattrAreas};
-use crate::zmap::{ZGeometry, LC_PLAIN};
+use crate::zmap::{Extent, Origin, ZGeometry, LC_PLAIN};
 
 const SUPER_OFFSET: u64 = 1024;
 const MAGIC: u32 = 0xE0F5_E1E2;
@@ -41,12 +41,15 @@ const SB_PACKED_NID: usize = 96;
 // `feature_incompat` bits. Three values carry two features each (0x2 is
 // COMPR_CFGS and BIG_PCLUSTER, 0x8 DEVICE_TABLE and COMPR_HEAD2, 0x20 FRAGMENTS
 // and DEDUPE), so for those the superblock fields decide: an extra device
-// count for the device table, a packed inode for fragments.
+// count for the device table, a packed inode number for fragments.
 /// `feature_compat` bit 0: The superblock carries a CRC-32C.
 const COMPAT_SB_CHKSUM: u32 = 0x0000_0001;
 /// `Z_EROFS_LZMA_MAX_DICT_SIZE` in `erofs_fs.h`: eight times the 1 MiB pcluster
 /// cap. A larger LZMA dictionary in the superblock config is corrupt.
 const LZMA_MAX_DICT_SIZE: u32 = 8 << 20;
+/// `FRAGMENTS`, which shares its bit with `DEDUPE`: A volume that only
+/// deduplicates sets the bit and leaves `packed_nid` zero.
+const INCOMPAT_FRAGMENTS: u32 = 0x0020;
 const INCOMPAT_48BIT: u32 = 0x0080;
 const INCOMPAT_METABOX: u32 = 0x0100;
 const INCOMPAT_KNOWN: u32 = 0x01ff;
@@ -134,6 +137,9 @@ pub struct Erofs<S: BlockSource> {
     /// extension slots.
     compr_cfgs_off: u64,
     xattr_areas: XattrAreas,
+    /// The packed inode that holds file tails and, with `-E all-fragments`,
+    /// whole small files; `None` when the volume has none.
+    packed_nid: Option<u64>,
 }
 
 /// Both operands come from the image (a block address and a file offset up to
@@ -416,7 +422,8 @@ impl<S: BlockSource> Erofs<S> {
 
     /// Read `off..end` of a compressed inode into `buf` a pcluster at a time:
     /// Each pcluster that overlaps the range is decoded once (or found in the
-    /// cache), copied from, and left to the cache's eviction.
+    /// cache), copied from, and left to the cache's eviction. A file's tail
+    /// that lives in the packed inode is read from there instead.
     fn read_compressed(&mut self, nid: u64, off: u64, end: u64, buf: &mut [u8]) -> Result<()> {
         if !self.policy.allow_compressed {
             return Err(FoldError::Unsupported(
@@ -427,7 +434,12 @@ impl<S: BlockSource> Erofs<S> {
         let mut p = off;
         while p < end {
             if self.extents.covering(nid, p).is_none() {
-                self.decode_pcluster_into_cache(nid, &geo, p)?;
+                let ext = geo.map_extent(&mut self.src, p)?;
+                if ext.origin == Origin::Fragment {
+                    p = self.read_fragment(nid, &ext, p, end, off, buf)?;
+                    continue;
+                }
+                self.decode_extent_into_cache(nid, &ext)?;
             }
             let (la, data) = self
                 .extents
@@ -451,12 +463,53 @@ impl<S: BlockSource> Erofs<S> {
         Ok(())
     }
 
-    /// Decode the pcluster that holds logical offset `p` and cache it. The
-    /// buffers are sized from the format's caps (1 MiB encoded and 12 MiB
-    /// decoded, enforced by the map) and the encoded read from what the source
-    /// actually holds.
-    fn decode_pcluster_into_cache(&mut self, nid: u64, geo: &ZGeometry, p: u64) -> Result<()> {
-        let ext = geo.map_extent(&mut self.src, p)?;
+    /// Copy the part of `p..end` that falls in the fragment extent `ext` of
+    /// inode `nid` out of the packed inode, and return where the copy stopped.
+    /// The packed inode is an ordinary file, so this is a read of it through
+    /// the same decoder and cache. It can't hold fragments itself, which keeps
+    /// the nesting one deep whatever the image says.
+    fn read_fragment(
+        &mut self,
+        nid: u64,
+        ext: &Extent,
+        p: u64,
+        end: u64,
+        off: u64,
+        buf: &mut [u8],
+    ) -> Result<u64> {
+        let packed = self
+            .packed_nid
+            .ok_or(FoldError::Corrupt("erofs: fragment but no packed inode"))?;
+        if nid == packed {
+            return Err(FoldError::Corrupt(
+                "erofs: fragment inside the packed inode",
+            ));
+        }
+        let seg_end = core::cmp::min(end, ext.la.saturating_add(ext.llen));
+        let n = usize::try_from(seg_end - p)
+            .map_err(|_| FoldError::Corrupt("erofs: fragment length out of range"))?;
+        let dst = usize::try_from(p - off)
+            .map_err(|_| FoldError::Corrupt("erofs: fragment offset out of range"))?;
+        let from = offset_on_disk(ext.pa, p - ext.la)?;
+        let out = buf
+            .get_mut(dst..dst.saturating_add(n))
+            .ok_or(FoldError::Corrupt("erofs: fragment read past the buffer"))?;
+        self.parse_inode(packed)?;
+        let packed_size = self.inode(packed)?.size;
+        let packed_kind = self.inode(packed)?.kind;
+        if packed_kind != FileKind::Regular || offset_on_disk(from, n as u64)? > packed_size {
+            return Err(FoldError::Corrupt(
+                "erofs: fragment outside the packed inode",
+            ));
+        }
+        self.read_inode_data(packed, from, out)?;
+        Ok(seg_end)
+    }
+
+    /// Decode the pcluster `ext` of inode `nid` and cache it. The buffers are
+    /// sized from the format's caps (1 MiB encoded and 12 MiB decoded, enforced
+    /// by the map) and the encoded read from what the source actually holds.
+    fn decode_extent_into_cache(&mut self, nid: u64, ext: &Extent) -> Result<()> {
         if ext.ty != LC_PLAIN {
             let allowed = CompressionAlgorithm::from_nibble(ext.algo)
                 .is_none_or(|alg| self.policy.allowed_algorithms.contains(alg));
@@ -489,14 +542,16 @@ impl<S: BlockSource> Erofs<S> {
             .and_then(|()| {
                 let cx = DecodeContext {
                     lzma_dict_size: self.lzma_dict_size,
+                    block_size: self.block_size,
                 };
-                decode_extent(&ext, &span, &mut out, &cx)
+                decode_extent(ext, &span, &mut out, &cx)
             });
         self.scratch = span;
         decoded?;
         self.extents.insert(nid, ext.la, out);
         Ok(())
     }
+
     /// Parse the dirents in one directory data block, adding at most `max`
     /// entries to `out` in all.
     fn parse_dir_block(block: &[u8], out: &mut Vec<DirEntry>, max: usize) -> Result<()> {
@@ -614,6 +669,10 @@ impl<S: BlockSource> Erofs<S> {
                 prefix_table: u64::from(le_u32(&sb, SB_XATTR_PREFIX_START)?) * 4,
                 prefix_count: sb[SB_XATTR_PREFIX_COUNT],
             },
+            packed_nid: (incompat & INCOMPAT_FRAGMENTS != 0)
+                .then(|| le_u64(&sb, SB_PACKED_NID))
+                .transpose()?
+                .filter(|&nid| nid != 0),
             compr_cfgs_off: SUPER_OFFSET
                 + SB_BASE_SIZE
                 + u64::from(sb[SB_EXTSLOTS]) * SB_EXTSLOT_SIZE,
@@ -871,14 +930,6 @@ fn refuse_unsupported_features(sb: &[u8], incompat: u32) -> Result<()> {
     }
     if le_u16(sb, SB_EXTRA_DEVICES)? != 0 {
         return Err(FoldError::Unsupported("erofs: extra devices not supported"));
-    }
-    // Fragments keep file tails, or whole files, in a packed inode this reader
-    // doesn't implement yet; mkfs -Efragments and -Eall-fragments (Fedora's
-    // live images, lorax) make one.
-    if le_u64(sb, SB_PACKED_NID)? != 0 {
-        return Err(FoldError::Unsupported(
-            "erofs: fragments (packed inode) not supported",
-        ));
     }
     Ok(())
 }

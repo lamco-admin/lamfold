@@ -23,7 +23,12 @@ erofs-utils (https://git.kernel.org/pub/scm/linux/kernel/git/xiang/erofs-utils.g
             afresh in Rust. The rule that a directory name ends at the next
             name's offset, with only a block's last name measured by
             strnlen, comes from lib/namei.c (find_target_dirent), same
-            version and license option. The format caps (1 MiB encoded, 12 MiB decoded
+            version and license option. The inline-pcluster and fragment
+            rules (where inline data starts, the whole-file fragment header bit,
+            the high half of a fragment offset in a full index, the packed inode
+            read) follow lib/zmap.c, lib/data.c and lib/fragments.c, and the
+            interlaced plain layout follows lib/decompress.c and lib/compress.c
+            (write_uncompressed_block), all at v1.9.4, MIT option. The format caps (1 MiB encoded, 12 MiB decoded
             pclusters, 8 MiB LZMA dictionary) come from include/erofs_fs.h.
             Copyright (C) 2017-2021 HUAWEI, Inc. and Alibaba Cloud; MIT.
 

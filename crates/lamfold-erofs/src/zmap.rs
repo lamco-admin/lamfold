@@ -19,6 +19,11 @@
 //! `Z_EROFS_PCLUSTER_MAX_DSIZE` is 12 MiB of decoded data. Every buffer sized
 //! from an index is held to those two numbers before it is allocated.
 //!
+//! A file's last extent may not be in the blocks the index names: With
+//! ztailpacking its pcluster follows the index inline, and with fragments its
+//! bytes are a range of the packed inode. The map reports both as an
+//! [`Extent`] with an `origin` that says so.
+//!
 //! The lookup follows the algorithm of erofs-utils v1.9.4 `lib/zmap.c`
 //! (SPDX `GPL-2.0+ OR MIT`, read under its MIT option, commit f36cadb); see the
 //! crate's NOTICE.
@@ -41,6 +46,17 @@ pub(crate) const LC_HEAD2: u16 = 3;
 const ADVISE_COMPACTED_2B: u16 = 0x0001;
 const ADVISE_BIG_PCLUSTER_1: u16 = 0x0002;
 const ADVISE_BIG_PCLUSTER_2: u16 = 0x0004;
+/// The file's last pcluster is stored inline in the metadata after the index
+/// (`Z_EROFS_ADVISE_INLINE_PCLUSTER`, mkfs `-E ztailpacking`).
+const ADVISE_INLINE_PCLUSTER: u16 = 0x0008;
+/// Plain pclusters are stored rotated within their block (mkfs `-E fragments`).
+const ADVISE_INTERLACED_PCLUSTER: u16 = 0x0010;
+/// The file's last extent lives in the packed inode
+/// (`Z_EROFS_ADVISE_FRAGMENT_PCLUSTER`, mkfs `-E fragments`).
+const ADVISE_FRAGMENT_PCLUSTER: u16 = 0x0020;
+/// Bit 7 of the header's last byte (`Z_EROFS_FRAGMENT_INODE_BIT`): the whole
+/// file is in the packed inode, and the header's other 63 bits are its offset.
+const FRAGMENT_INODE_BIT: u8 = 0x80;
 /// `Z_EROFS_LI_D0_CBLKCNT`: on the first NONHEAD of a big pcluster, the low
 /// bits hold the pcluster's block count instead of a distance.
 const LI_D0_CBLKCNT: u16 = 1 << 11;
@@ -64,6 +80,35 @@ struct Lcluster {
     pblk: u64,
     cblks: u32,
     partial_ref: bool,
+    /// Byte position just past the index record, or pack of records, that holds
+    /// this entry: where ztailpacking's inline data starts.
+    next_pack: u64,
+}
+
+/// Where a pcluster's bytes are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Origin {
+    /// Whole blocks at `pa` in the image.
+    Blocks,
+    /// `plen` bytes at `pa`, inside the inode's own metadata (ztailpacking).
+    Inline,
+    /// Plain file bytes at offset `pa` of the packed inode: nothing to decode.
+    Fragment,
+}
+
+/// What the header says about the file's last extent.
+#[derive(Clone, Copy, Debug)]
+enum Tail {
+    None,
+    /// The last pcluster is `size` encoded bytes at `pa`.
+    Inline {
+        pa: u64,
+        size: u64,
+    },
+    /// The last extent is `off` bytes into the packed inode.
+    Fragment {
+        off: u64,
+    },
 }
 
 /// One pcluster as the map yields it: its logical range, its place on disk, and
@@ -84,6 +129,9 @@ pub(crate) struct Extent {
     pub algo: u8,
     /// The pcluster decodes to more than `llen` bytes; the file uses the start.
     pub partial_ref: bool,
+    pub origin: Origin,
+    /// A plain pcluster stored rotated within its block.
+    pub interlaced: bool,
 }
 
 /// The per-inode facts the index walk needs, parsed once from the map header.
@@ -97,11 +145,17 @@ pub(crate) struct ZGeometry {
     algos: [u8; 2],
     /// Full index: the first record. Compact index: the first pack.
     index_base: u64,
+    tail: Tail,
+    /// The HEAD lcluster of the extent that holds the file's last byte.
+    tail_head: u64,
+    /// The whole file is in the packed inode, and there is no index.
+    whole_fragment: bool,
 }
 
 impl ZGeometry {
-    /// Parse the 8-byte map header at `header_off` and refuse the variants whose
-    /// data isn't where the index points.
+    /// Parse the 8-byte map header at `header_off`, refuse the variants whose
+    /// data isn't where the index points, and find where the file's last extent
+    /// lives when it isn't in the blocks the index names.
     pub(crate) fn read<S: BlockSource>(
         src: &mut S,
         layout: u8,
@@ -111,13 +165,24 @@ impl ZGeometry {
     ) -> Result<Self> {
         let mut hdr = [0u8; 8];
         src.read_at(header_off, &mut hdr)?;
-        let advise = u16::from_le_bytes([hdr[4], hdr[5]]);
-        if hdr[7] & 0x80 != 0 || advise & (0x0008 | 0x0010 | 0x0020) != 0 {
-            return Err(FoldError::Unsupported(
-                "erofs: ztailpacking / fragment / interlaced pclusters not supported",
-            ));
-        }
         let blkbits = u32::from(blkbits);
+        if hdr[7] & FRAGMENT_INODE_BIT != 0 {
+            return Ok(Self {
+                layout,
+                size,
+                blkbits,
+                lcbits: blkbits,
+                advise: 0,
+                algos: [0, 0],
+                index_base: 0,
+                tail: Tail::Fragment {
+                    off: u64::from_le_bytes(hdr) ^ (1 << 63),
+                },
+                tail_head: 0,
+                whole_fragment: true,
+            });
+        }
+        let advise = u16::from_le_bytes([hdr[4], hdr[5]]);
         let lcbits = blkbits + u32::from(hdr[7] & 0x0f);
         if lcbits > 30 {
             return Err(FoldError::Corrupt("erofs: implausible lclusterbits"));
@@ -155,7 +220,18 @@ impl ZGeometry {
             _ => return Err(FoldError::Corrupt("erofs: inode is not compressed")),
         }
         .ok_or(FoldError::Corrupt("erofs: index offset out of range"))?;
-        Ok(Self {
+        // A fragment takes precedence over an inline pcluster, as in erofs-utils.
+        let idata = u64::from(u16::from_le_bytes([hdr[2], hdr[3]]));
+        let tail = if advise & ADVISE_FRAGMENT_PCLUSTER != 0 {
+            Tail::Fragment {
+                off: u64::from(u32::from_le_bytes([hdr[0], hdr[1], hdr[2], hdr[3]])),
+            }
+        } else if advise & ADVISE_INLINE_PCLUSTER != 0 && idata != 0 {
+            Tail::Inline { pa: 0, size: idata }
+        } else {
+            Tail::None
+        };
+        let mut geo = Self {
             layout,
             size,
             blkbits,
@@ -163,7 +239,40 @@ impl ZGeometry {
             advise,
             algos: [hdr[6] & 0x0f, hdr[6] >> 4],
             index_base,
-        })
+            tail,
+            tail_head: 0,
+            whole_fragment: false,
+        };
+        if !matches!(geo.tail, Tail::None) && size > 0 {
+            geo.locate_tail(src)?;
+        }
+        Ok(geo)
+    }
+
+    /// Find the extent that holds the last byte, which is the one that is inline
+    /// or in the packed inode, and what its position needs from the index:
+    /// Inline data starts where the index record of the last lcluster ends, and a
+    /// full index keeps the high half of the fragment offset in that extent's
+    /// block address.
+    fn locate_tail<S: BlockSource>(&mut self, src: &mut S) -> Result<()> {
+        let last = self.size - 1;
+        let lcn = last >> self.lcbits;
+        let first = self.load(src, lcn, false)?;
+        let inline_pa = first.next_pack;
+        let (head, head_lcn) =
+            self.find_head(src, first, lcn, last & (self.lcluster_size() - 1))?;
+        self.tail_head = head_lcn;
+        self.tail = match self.tail {
+            Tail::Inline { size, .. } => Tail::Inline {
+                pa: inline_pa,
+                size,
+            },
+            Tail::Fragment { off } if self.layout == LAYOUT_FULL => Tail::Fragment {
+                off: off | head.pblk << 32,
+            },
+            other => other,
+        };
+        Ok(())
     }
 
     fn lcluster_size(&self) -> u64 {
@@ -225,6 +334,7 @@ impl ZGeometry {
                 pblk: 0,
                 cblks,
                 partial_ref: false,
+                next_pack: pos.saturating_add(8),
             });
         }
         if advise & LI_HOLE != 0 {
@@ -241,6 +351,7 @@ impl ZGeometry {
             pblk: u64::from(u32::from_le_bytes([e[4], e[5], e[6], e[7]])),
             cblks: 0,
             partial_ref: advise & LI_PARTIAL_REF != 0,
+            next_pack: pos.saturating_add(8),
         })
     }
 
@@ -286,6 +397,7 @@ impl ZGeometry {
             .ok_or(FoldError::Corrupt("erofs: compact pack size"))?;
         src.read_at(pos & !pack_mask, pack)?;
         let i = ((pos & pack_mask) >> shift) as usize;
+        let next_pack = (pos & !pack_mask).saturating_add(pack_len as u64);
         let encodebits = ((pack_len as u32 - 4) * 8) >> vcnt.ilog2();
 
         let (lo, ty) = compact_entry(pack, encodebits, i)?;
@@ -298,6 +410,7 @@ impl ZGeometry {
                 pblk: 0,
                 cblks: 0,
                 partial_ref: false,
+                next_pack,
             };
             if lookahead {
                 c.delta[1] = compact_lookahead(pack, encodebits, vcnt, i)?;
@@ -350,21 +463,19 @@ impl ZGeometry {
             pblk: u64::from(base) + u64::from(nblk),
             cblks: 0,
             partial_ref: false,
+            next_pack,
         })
     }
 
-    /// The pcluster that holds logical offset `off` (which must be below the
-    /// file size).
-    pub(crate) fn map_extent<S: BlockSource>(&self, src: &mut S, off: u64) -> Result<Extent> {
-        if off >= self.size {
-            return Err(FoldError::Corrupt("erofs: map offset past the file size"));
-        }
-        let lcsize = self.lcluster_size();
-        let initial = off >> self.lcbits;
-        let endoff = off & (lcsize - 1);
-        let mut m = self.load(src, initial, false)?;
-        let mut lcn = initial;
-
+    /// The HEAD lcluster of the extent that holds the byte at `endoff` of lcluster
+    /// `lcn`, whose entry `m` is already loaded, and that head's number.
+    fn find_head<S: BlockSource>(
+        &self,
+        src: &mut S,
+        m: Lcluster,
+        lcn: u64,
+        endoff: u64,
+    ) -> Result<(Lcluster, u64)> {
         let mut lookback = match m.ty {
             LC_PLAIN | LC_HEAD1 | LC_HEAD2 if endoff >= m.clusterofs => 0,
             LC_PLAIN | LC_HEAD1 | LC_HEAD2 => {
@@ -380,6 +491,7 @@ impl ZGeometry {
             }
             _ => m.delta[0],
         };
+        let (mut m, mut lcn) = (m, lcn);
         let mut steps = 0;
         while lookback != 0 {
             steps += 1;
@@ -393,44 +505,116 @@ impl ZGeometry {
                 return Err(FoldError::Corrupt("erofs: bogus lookback distance"));
             }
         }
-        let head_lcn = lcn;
+        Ok((m, lcn))
+    }
+
+    /// The pcluster that holds logical offset `off` (which must be below the
+    /// file size).
+    pub(crate) fn map_extent<S: BlockSource>(&self, src: &mut S, off: u64) -> Result<Extent> {
+        if off >= self.size {
+            return Err(FoldError::Corrupt("erofs: map offset past the file size"));
+        }
+        // The whole file, or a tail that starts at lcluster 0 and so is the whole
+        // file, is in the packed inode and the index has nothing to say about it.
+        if let Tail::Fragment { off: frag } = self.tail {
+            if self.whole_fragment || self.tail_head == 0 {
+                return Ok(self.fragment_extent(0, frag, LC_PLAIN));
+            }
+        }
+        let lcsize = self.lcluster_size();
+        let initial = off >> self.lcbits;
+        let first = self.load(src, initial, false)?;
+        let (m, head_lcn) = self.find_head(src, first, initial, off & (lcsize - 1))?;
         let la = self.lcluster_start(head_lcn)? | m.clusterofs;
         let ty = m.ty;
-        let pblk = m.pblk;
-        let partial_ref = m.partial_ref;
-
-        let cblks = self.pcluster_blocks(src, &m, head_lcn)?;
-        let plen = u64::from(cblks) << self.blkbits;
-        let pa = pblk << self.blkbits;
-
-        let llen = self.extent_length(src, head_lcn, la)?;
-        if plen > PCLUSTER_MAX_ENCODED {
-            return Err(FoldError::Unsupported(
-                "erofs: pcluster above the 1 MiB format cap",
-            ));
-        }
-        if llen > PCLUSTER_MAX_DECODED {
-            return Err(FoldError::Unsupported(
-                "erofs: pcluster above the 12 MiB format cap",
-            ));
-        }
-        if off < la || off - la >= llen {
-            return Err(FoldError::Corrupt("erofs: offset outside its pcluster"));
-        }
         let algo = if ty == LC_HEAD2 {
             self.algos[1]
         } else {
             self.algos[0]
         };
-        Ok(Extent {
+
+        let is_tail = !matches!(self.tail, Tail::None) && head_lcn == self.tail_head;
+        let mut ext = match self.tail {
+            Tail::Fragment { off: frag } if is_tail => self.fragment_extent(la, frag, ty),
+            Tail::Inline { pa, size } if is_tail => {
+                let llen = self.size.checked_sub(la).ok_or(FoldError::Corrupt(
+                    "erofs: pcluster starts past the file size",
+                ))?;
+                if (pa & (self.block_size() - 1)) + size > self.block_size() {
+                    return Err(FoldError::Corrupt("erofs: inline pcluster crosses a block"));
+                }
+                if ty == LC_PLAIN && llen > size {
+                    return Err(FoldError::Corrupt(
+                        "erofs: plain pcluster shorter than its extent",
+                    ));
+                }
+                Extent {
+                    la,
+                    llen,
+                    pa,
+                    plen: size,
+                    ty,
+                    algo,
+                    partial_ref: m.partial_ref,
+                    origin: Origin::Inline,
+                    interlaced: false,
+                }
+            }
+            _ => {
+                let cblks = self.pcluster_blocks(src, &m, head_lcn)?;
+                Extent {
+                    la,
+                    llen: self.extent_length(src, head_lcn, la)?,
+                    pa: m.pblk << self.blkbits,
+                    plen: u64::from(cblks) << self.blkbits,
+                    ty,
+                    algo,
+                    partial_ref: m.partial_ref,
+                    origin: Origin::Blocks,
+                    interlaced: false,
+                }
+            }
+        };
+        if ext.origin != Origin::Fragment {
+            if ext.plen > PCLUSTER_MAX_ENCODED {
+                return Err(FoldError::Unsupported(
+                    "erofs: pcluster above the 1 MiB format cap",
+                ));
+            }
+            if ext.llen > PCLUSTER_MAX_DECODED {
+                return Err(FoldError::Unsupported(
+                    "erofs: pcluster above the 12 MiB format cap",
+                ));
+            }
+            ext.interlaced = ty == LC_PLAIN
+                && self.advise & ADVISE_INTERLACED_PCLUSTER != 0
+                && (ext.pa | ext.plen) & (self.block_size() - 1) == 0;
+        }
+        if off < ext.la || off - ext.la >= ext.llen {
+            return Err(FoldError::Corrupt("erofs: offset outside its pcluster"));
+        }
+        Ok(ext)
+    }
+
+    fn block_size(&self) -> u64 {
+        1u64 << self.blkbits
+    }
+
+    /// The extent that starts at `la` and runs to the end of the file, kept in
+    /// the packed inode from offset `frag`.
+    fn fragment_extent(&self, la: u64, frag: u64, ty: u16) -> Extent {
+        let llen = self.size.saturating_sub(la);
+        Extent {
             la,
             llen,
-            pa,
-            plen,
+            pa: frag,
+            plen: llen,
             ty,
-            algo,
-            partial_ref,
-        })
+            algo: 0,
+            partial_ref: false,
+            origin: Origin::Fragment,
+            interlaced: false,
+        }
     }
 
     /// Blocks of encoded data the pcluster headed at `head_lcn` occupies.

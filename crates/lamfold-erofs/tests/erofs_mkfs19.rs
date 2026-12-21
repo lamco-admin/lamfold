@@ -113,13 +113,53 @@ fn refused(img: &'static [u8]) -> &'static str {
     }
 }
 
-/// Layouts this reader can't read are refused at open. 0.1.1 returned wrong
-/// file contents for fragments and an empty tree for compressed directories,
-/// with no error.
+/// Every regular file under `dir`, read whole; returns how many there were.
+fn read_every_file(
+    fs: &mut Erofs<SliceSource<'static>>,
+    cx: &mut SubstrateCtx<'_>,
+    dir: u64,
+) -> usize {
+    let mut files = 0;
+    for entry in fs.read_dir(dir, cx).unwrap() {
+        match entry.kind {
+            FileKind::Directory => files += read_every_file(fs, cx, entry.node),
+            FileKind::Regular => {
+                let size = fs.metadata(entry.node, cx).unwrap().size as usize;
+                let mut buf = vec![0u8; size];
+                assert_eq!(fs.read_at(entry.node, 0, &mut buf, cx).unwrap(), size);
+                files += 1;
+            }
+            _ => {}
+        }
+    }
+    files
+}
+
+/// Fragments (`-E fragments`, and `--zD`, whose directories mkfs stores through
+/// them) were refused at open; they read now, with no error on any file.
+/// 0.1.1 returned wrong file contents for fragments and an empty tree for
+/// compressed directories, with no error.
+#[test]
+fn fragment_images_open_and_read() {
+    for img in [
+        &include_bytes!("fixtures/refuse_fragments.erofs")[..],
+        &include_bytes!("fixtures/refuse_dircompress.erofs")[..],
+    ] {
+        let mut cache = BlockCache::new(0);
+        let nov = NoVerifier;
+        let mut cx = SubstrateCtx {
+            cache: &mut cache,
+            verifier: &nov,
+        };
+        let mut fs = Erofs::open(SliceSource::new(img), &mut cx).unwrap();
+        let root = fs.root();
+        assert!(read_every_file(&mut fs, &mut cx, root) > 0);
+    }
+}
+
+/// Layouts this reader can't read are refused at open.
 #[test]
 fn unsupported_layouts_are_refused_at_open() {
-    assert!(refused(include_bytes!("fixtures/refuse_fragments.erofs")).contains("fragments"));
-    assert!(refused(include_bytes!("fixtures/refuse_dircompress.erofs")).contains("fragments"));
     assert!(refused(include_bytes!("fixtures/refuse_48bit.erofs")).contains("48-bit"));
     assert!(refused(include_bytes!("fixtures/refuse_metabox.erofs")).contains("metabox"));
 }

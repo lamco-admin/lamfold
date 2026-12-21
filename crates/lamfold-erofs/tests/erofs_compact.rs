@@ -129,29 +129,14 @@ fn compact_trailing_zero_length_head_decodes() {
     );
 }
 
-/// An INLINE_PCLUSTER (ztailpacking) image must refuse cleanly — its tail data is
-/// packed after the index, not where the pcluster blkaddr points, so decoding it
-/// as a normal pcluster would surface wrong bytes. The gate returns `Unsupported`,
-/// never a panic or a silent miscompare.
+/// An INLINE_PCLUSTER (ztailpacking) image keeps each file's last pcluster after
+/// its index rather than where a block address points. It used to be refused per
+/// file with `Unsupported`; the tail is read from where the index ends now, and
+/// the file comes back whole.
 #[cfg(feature = "deflate")]
 #[test]
-fn ztailpacking_is_gated_unsupported() {
-    let img: &[u8] = include_bytes!("fixtures/comp_ztail.erofs");
-    let mut cache = BlockCache::new(0);
-    let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
-    let mut fs = Erofs::open(SliceSource::new(img), &mut cx).unwrap();
-    let root = fs.root();
-    let file = fs.lookup(root, "payload.bin", &mut cx).unwrap().unwrap();
-    let mut buf = vec![0u8; PAYLOAD.len()];
-    let r = fs.read_at(file, 0, &mut buf, &mut cx);
-    assert!(
-        matches!(r, Err(lamfold::FoldError::Unsupported(_))),
-        "ztailpacking must surface Unsupported, got {r:?}"
-    );
+fn ztailpacking_reads_the_inline_tail() {
+    decode_against(include_bytes!("fixtures/comp_ztail.erofs"), PAYLOAD);
 }
 
 /// Hostile media must never panic or over-read: truncations and byte flips across
