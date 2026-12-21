@@ -133,3 +133,42 @@ fn dedupe_deflate_reads_every_file() {
 fn dedupe_lzma_reads_every_file() {
     check_every_file(include_bytes!("fixtures/dedupe_lzma.erofs"), PARTIAL);
 }
+
+/// The packed inode is named by the superblock, so a hostile image can name
+/// anything: no inode at all, a directory, or a file that has fragments itself.
+/// Each must be a typed error on the read of a file that uses a fragment, never
+/// a misread or an endless chain of fragment reads. The superblock checksum
+/// feature bit is cleared so the patched image still opens.
+#[cfg(feature = "lz4")]
+#[test]
+fn a_hostile_packed_inode_is_an_error_not_a_loop() {
+    use lamfold::FoldError;
+
+    let orig: &[u8] = include_bytes!("fixtures/frag_lz4.erofs");
+    let mut cache = BlockCache::new(0);
+    let nov = NoVerifier;
+    let mut cx = SubstrateCtx {
+        cache: &mut cache,
+        verifier: &nov,
+    };
+    // A file whose tail is a fragment.
+    let victim = {
+        let mut fs = Erofs::open(SliceSource::new(orig), &mut cx).unwrap();
+        let sizes = fs.lookup(fs.root(), "sizes", &mut cx).unwrap().unwrap();
+        fs.lookup(sizes, "t4097", &mut cx).unwrap().unwrap()
+    };
+    let mut read_with_packed_nid = |nid: u64| {
+        let mut img = orig.to_vec();
+        img[1024 + 8] &= !1;
+        img[1024 + 96..1024 + 104].copy_from_slice(&nid.to_le_bytes());
+        let mut fs = Erofs::open(SliceSource::new(&img), &mut cx).unwrap();
+        let mut buf = vec![0u8; 4097];
+        fs.read_at(victim, 0, &mut buf, &mut cx)
+    };
+    // The file itself as the packed inode: its fragment would read itself.
+    let r = read_with_packed_nid(victim);
+    assert!(matches!(r, Err(FoldError::Corrupt(_))), "{r:?}");
+    // A volume with no packed inode, though the file says it has a fragment.
+    let r = read_with_packed_nid(0);
+    assert!(matches!(r, Err(FoldError::Corrupt(_))), "{r:?}");
+}
