@@ -8,6 +8,15 @@ All notable changes to lamfold-erofs are documented here. The format is based on
 
 ### Added
 
+- **An image at a byte offset.** `Erofs::open_at(source, offset, policy)` mounts an
+  EROFS image that starts `offset` bytes into a larger source (a partition image
+  in a disk file, the kernel's `fsoffset`), through the new `OffsetSource`, a
+  `BlockSource` window that is also usable for devices. Addresses are relative to
+  the image, reads past its end fail, and an offset past the source is `Corrupt`.
+  Tested with 67 real images embedded at offsets 0, 512, 4096, 4097 and 70001 in
+  random bytes with a decoy magic at byte 1024, with every read checked to stay
+  inside the image, and with 16 images written by `mkfs.erofs --offset` (the dev
+  build writes 20 more that its own `fsck.erofs` rejects too).
 - **The metabox.** Volumes made with `mkfs.erofs -m` (METABOX with 48BIT) were
   refused at open. A nid with bit 63 set now names an inode kept in the metabox, the
   regular file the superblock's first extension slot names; its header, xattrs,

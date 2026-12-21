@@ -62,6 +62,7 @@ mod crc32c;
 mod device;
 mod erofs;
 mod extent_cache;
+mod offset;
 mod pcluster;
 mod policy;
 mod xattr;
@@ -69,6 +70,7 @@ mod zmap;
 
 pub use device::DeviceInfo;
 pub use erofs::Erofs;
+pub use offset::OffsetSource;
 pub use policy::{
     AlgorithmSet, CompressionAlgorithm, ReadPolicy, DEFAULT_CACHE_BYTES, DEFAULT_MAX_DIR_ENTRIES,
     DEFAULT_MAX_EXTRA_DEVICES,

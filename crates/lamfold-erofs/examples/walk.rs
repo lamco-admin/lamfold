@@ -2,7 +2,7 @@
 //! `tests/fixtures/tree-manifest.py` prints for the source tree, so the two can
 //! be diffed. A node that fails to read prints as `ERR path: error`.
 //!
-//! `cargo run --release --example walk --features lz4,deflate,zstd,lzma -- [--device FILE]... IMAGE`
+//! `cargo run --release --example walk --features lz4,deflate,zstd,lzma -- [--offset N] [--device FILE]... IMAGE`
 //!
 //! Each `--device` is attached, in order, as extra device 1, 2, and so on. A
 //! volume that lists devices prints their table to stderr first.
@@ -10,10 +10,10 @@
 use lamfold::{
     BlockCache, DirEntry, FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx,
 };
-use lamfold_erofs::Erofs;
+use lamfold_erofs::{Erofs, OffsetSource, ReadPolicy};
 use sha2::{Digest, Sha256};
 
-type Fs<'a> = Erofs<SliceSource<'a>>;
+type Fs<'a> = Erofs<OffsetSource<SliceSource<'a>>>;
 
 fn walk(fs: &mut Fs<'_>, cx: &mut SubstrateCtx<'_>, dir: u64, path: &str, out: &mut Vec<String>) {
     let entries: Vec<DirEntry> = match fs.read_dir(dir, cx) {
@@ -79,10 +79,17 @@ fn read_file(
 
 fn main() {
     let mut devices = Vec::new();
+    let mut offset = 0u64;
     let mut image_path = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
-        if a == "--device" {
+        if a == "--offset" {
+            offset = args
+                .next()
+                .expect("--offset needs a number")
+                .parse()
+                .expect("number");
+        } else if a == "--device" {
             let path = args.next().expect("--device needs a file");
             devices.push(std::fs::read(path).expect("read the device"));
         } else {
@@ -97,7 +104,7 @@ fn main() {
         cache: &mut cache,
         verifier: &nov,
     };
-    let mut fs = match Erofs::open(SliceSource::new(&image), &mut cx) {
+    let mut fs = match Erofs::open_at(SliceSource::new(&image), offset, ReadPolicy::default()) {
         Ok(fs) => fs,
         Err(e) => {
             println!("OPEN-ERR {e:?}");
@@ -115,7 +122,10 @@ fn main() {
     }
     for (i, dev) in devices.iter().enumerate() {
         let id = u16::try_from(i + 1).expect("device id");
-        if let Err(e) = fs.attach_device(id, SliceSource::new(dev)) {
+        if let Err(e) = fs.attach_device(
+            id,
+            OffsetSource::new(SliceSource::new(dev), 0).expect("offset 0"),
+        ) {
             println!("ATTACH-ERR {id} {e:?}");
             return;
         }
