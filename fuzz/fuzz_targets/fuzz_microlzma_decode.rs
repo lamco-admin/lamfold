@@ -18,4 +18,11 @@ fuzz_target!(|data: &[u8]| {
     let dict_size = u32::from_le_bytes([header[1], header[2], header[3], header[4]]);
     let expected_len = usize::from(u16::from_le_bytes([header[5], header[6]]));
     let _ = lamfold::microlzma_block_decode(span, props, dict_size, expected_len);
+    // A span whose first byte disagrees with `props` is refused at once, so give
+    // the decoder one that agrees, or it's hardly ever reached.
+    let mut agreeing = span.to_vec();
+    if let Some(first) = agreeing.first_mut() {
+        *first = !props;
+    }
+    let _ = lamfold::microlzma_block_decode(&agreeing, props, dict_size, expected_len);
 });
