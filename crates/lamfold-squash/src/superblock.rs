@@ -8,7 +8,7 @@ use crate::fields::{le_u16, le_u32, le_u64};
 pub(crate) const SUPERBLOCK_LEN: u64 = 96;
 pub(crate) const MAGIC: u32 = 0x7371_7368; // "hsqs"
 /// The start of a table the image doesn't have.
-const NO_TABLE: u64 = u64::MAX;
+pub(crate) const NO_TABLE: u64 = u64::MAX;
 /// The flag that says a compressor options block follows the superblock.
 const HAS_OPTIONS: u16 = 0x0400;
 /// The options block of an xz image: A stored metadata block of 8 bytes.
@@ -29,6 +29,8 @@ pub(crate) struct Superblock {
     pub(crate) ids: u16,
     /// Where the id table's pointers start.
     pub(crate) id_table: u64,
+    /// Where the xattr id table's header is, or [`NO_TABLE`].
+    pub(crate) xattr_table: u64,
     /// Whether an xz options block has to be checked.
     pub(crate) has_xz_options: bool,
 }
@@ -136,6 +138,7 @@ impl Superblock {
             fragment_count,
             ids,
             id_table,
+            xattr_table: le_u64(sb, 56)?,
             has_xz_options: codec == Codec::Xz && le_u16(sb, 24)? & HAS_OPTIONS != 0,
         })
     }

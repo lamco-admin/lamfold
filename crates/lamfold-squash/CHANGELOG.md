@@ -14,6 +14,10 @@ All notable changes to lamfold-squash are documented here. The format is based o
   entries of one directory (2^20) and on the data blocks of one file (2^24).
 - `SquashFs::attributes` and `Attributes`: A node's mode, uid, gid and
   modification time.
+- `SquashFs::xattrs` and `Xattr`: A node's extended attributes, `user.`,
+  `trusted.` and `security.`, with inline and shared values.
+  `ReadPolicy::max_xattrs` (4096) and `ReadPolicy::max_xattr_bytes` (1 MiB)
+  bound one call, and a value over 65,536 bytes is `FileTooLarge`.
 - `OffsetSource` and `SquashFs::open_at`: Mount an image that starts at a byte
   offset of a larger source, as an AppImage's does.
 - Tests against `mksquashfs` images for lz4, lz4hc, lzo, zstd levels, each xz

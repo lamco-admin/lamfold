@@ -31,7 +31,8 @@ Spec: `the lamfold design spec` §4.
 | xz with any branch filter (x86, ARM, ARM-Thumb, ARM64, PowerPC, IA-64, SPARC, RISC-V) | Read |
 | Hard links as one node; devices, fifos and sockets as `FileKind::Other`, told apart by `mode` | Read |
 | The directory index of a long listing, which `lookup` uses | Read |
-| xattrs, the export and lookup tables | Not used |
+| Extended attributes (`user.`, `trusted.`, `security.`), inline and shared values, from `SquashFs::xattrs` | Read |
+| The export table | Not used |
 
 Legacy `lzma1` (id 2) and every version but 4.0 are refused with `Unsupported`.
 A superblock that contradicts itself or points outside the file system is
@@ -77,6 +78,20 @@ a lookup through an index can miss a name that `read_dir` shows. An image
 crafted to point its index at bytes inside an entry that read as a header can
 make `lookup` find an entry `read_dir` doesn't list.
 
+## Extended attributes
+
+`SquashFs::xattrs(node)` returns a node's attributes as `Xattr { name, value }`,
+in the order the image stores them, each name with its prefix and both as bytes.
+Every inode type can have them: `mksquashfs` writes an extended inode for a node
+that does. The table is read on the first call, so a damaged one doesn't stop a
+volume mounting or its files being read.
+
+A name is at most 255 bytes and a value at most 65,536, Linux's limits, and
+`ReadPolicy` bounds how many attributes and how many bytes one call returns. A
+type other than the three prefixes is `Unsupported`. A value the image shares
+between lists is followed one step: What it points to is read as bytes, never as
+another reference.
+
 ## Memory and limits
 
 Nothing is allocated because an image says how long it is. Blocks are decoded
@@ -91,6 +106,8 @@ when a request first needs them and kept in caches bounded by bytes, and
 | Decoded fragment blocks kept | 4 MiB |
 | Entries in one directory | 1,048,576 |
 | Data blocks in one file | 16,777,216 |
+| Extended attributes of one node | 4,096 |
+| Bytes of names and values returned for one node | 1 MiB |
 
 Each cache also keeps the block used last, whatever its cap. An xz block may
 declare no more dictionary than the block size (8 KiB for smaller blocks), so a

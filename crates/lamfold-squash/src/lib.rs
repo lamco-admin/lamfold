@@ -12,9 +12,8 @@
 //! on-disk layout (superblock, compressed metadata blocks, inodes, directory
 //! listings, data blocks, fragments).
 //!
-//! Scope: The read path for basic and extended directories and files, symlinks,
-//! directory listings, data blocks, sparse blocks and fragments. Deferred:
-//! Xattrs and the export/lookup table.
+//! Scope: The read path for basic and extended inodes, directory listings, data
+//! blocks, sparse blocks, fragments and extended attributes.
 //!
 //! Blocks are decoded when a request first needs them and kept in caches bounded
 //! by bytes; [`ReadPolicy`] sets the bounds.
@@ -41,11 +40,14 @@ mod offset;
 mod policy;
 mod squash;
 mod superblock;
+mod xattr;
 
 pub use attributes::Attributes;
 pub use offset::OffsetSource;
 pub use policy::{
     ReadPolicy, DEFAULT_DATA_CACHE_BYTES, DEFAULT_FRAGMENT_CACHE_BYTES, DEFAULT_MAX_DIR_ENTRIES,
-    DEFAULT_MAX_FILE_BLOCKS, DEFAULT_METADATA_CACHE_BYTES,
+    DEFAULT_MAX_FILE_BLOCKS, DEFAULT_MAX_XATTRS, DEFAULT_MAX_XATTR_BYTES,
+    DEFAULT_METADATA_CACHE_BYTES,
 };
 pub use squash::SquashFs;
+pub use xattr::Xattr;

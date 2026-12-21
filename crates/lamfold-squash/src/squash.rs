@@ -22,10 +22,13 @@ use crate::decoded::{DecodedBlocks, Kind, MetaCursor, SIZE_MASK};
 use crate::dir_index::{self, Start};
 use crate::directory::{Entry, Listing};
 use crate::fields::{le_u32, le_u64};
-use crate::inode::{read_inode, Body, Inode, NO_FRAGMENT};
+use crate::inode::{read_inode, Body, Inode, XattrIndex, NO_FRAGMENT, NO_XATTR};
 use crate::node::Class;
 use crate::policy::ReadPolicy;
-use crate::superblock::{check_xz_options, Superblock, MAGIC, SUPERBLOCK_LEN, XZ_OPTIONS_LEN};
+use crate::superblock::{
+    check_xz_options, Superblock, MAGIC, NO_TABLE, SUPERBLOCK_LEN, XZ_OPTIONS_LEN,
+};
+use crate::xattr::{Xattr, XattrTable};
 
 struct Tables {
     inodes: u64,
@@ -34,6 +37,7 @@ struct Tables {
     fragment_count: u32,
     ids: u16,
     id_table: u64,
+    xattrs: u64,
     /// `bytes_used`: Nothing of the file system is stored past it.
     end: u64,
 }
@@ -49,6 +53,8 @@ pub struct SquashFs<S: BlockSource> {
     fragment_pointer: Option<(u64, u64)>,
     /// The same for the id table.
     id_pointer: Option<(u64, u64)>,
+    /// The xattr table's header, once one has been asked for.
+    xattr_table: Option<XattrTable>,
 }
 
 /// Table starts and block pointers are u64s from the image, so adding a small
@@ -121,12 +127,14 @@ impl<S: BlockSource> SquashFs<S> {
                 fragment_count: sb.fragment_count,
                 ids: sb.ids,
                 id_table: sb.id_table,
+                xattrs: sb.xattr_table,
                 end: sb.bytes_used,
             },
             policy,
             maps: BlockMaps::default(),
             fragment_pointer: None,
             id_pointer: None,
+            xattr_table: None,
         };
         if me.inode_at(me.root)?.class != Class::Directory {
             return Err(FoldError::Corrupt("squashfs: the root is not a directory"));
@@ -157,6 +165,47 @@ impl<S: BlockSource> SquashFs<S> {
             gid: self.id(head.gid)?,
             mtime: head.mtime,
         })
+    }
+
+    /// `node`'s extended attributes, in the order the image stores them. Each
+    /// name carries its prefix, `user.`, `trusted.` or `security.`.
+    ///
+    /// A value longer than 65,536 bytes, more attributes than
+    /// [`ReadPolicy::max_xattrs`] or more bytes than
+    /// [`ReadPolicy::max_xattr_bytes`] is `FileTooLarge`.
+    pub fn xattrs(&mut self, node: NodeId) -> Result<Vec<Xattr>> {
+        let index = match self.inode(node)?.xattr {
+            XattrIndex::Stated(index) => index,
+            XattrIndex::AfterTarget(mut cursor, len) => {
+                let mut target = Vec::new();
+                target
+                    .try_reserve_exact(len as usize)
+                    .map_err(|_| FoldError::Io("squashfs: out of memory"))?;
+                target.resize(len as usize, 0);
+                self.blocks.read_metadata(&mut cursor, &mut target)?;
+                let mut index = [0u8; 4];
+                self.blocks.read_metadata(&mut cursor, &mut index)?;
+                u32::from_le_bytes(index)
+            }
+        };
+        if index == NO_XATTR {
+            return Ok(Vec::new());
+        }
+        let table = match self.xattr_table {
+            Some(table) => table,
+            None => {
+                if self.tables.xattrs == NO_TABLE {
+                    return Err(FoldError::Corrupt(
+                        "squashfs: xattr index in an image with no xattr table",
+                    ));
+                }
+                let table =
+                    XattrTable::read(&mut self.blocks.src, self.tables.xattrs, self.tables.end)?;
+                self.xattr_table = Some(table);
+                table
+            }
+        };
+        table.list(&mut self.blocks, index, &self.policy)
     }
 
     /// Entry `index` of the id table, which the caller has checked against its

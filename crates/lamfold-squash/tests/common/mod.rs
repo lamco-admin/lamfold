@@ -21,6 +21,17 @@ pub const DIR: u16 = 1;
 pub const FILE: u16 = 2;
 pub const LINK: u16 = 3;
 
+/// One attribute as a list stores it.
+pub fn attribute(kind: u16, name: &[u8], value: &[u8]) -> Vec<u8> {
+    let mut b = Vec::new();
+    b.extend(kind.to_le_bytes());
+    b.extend(u16::try_from(name.len()).unwrap().to_le_bytes());
+    b.extend(name);
+    b.extend(u32::try_from(value.len()).unwrap().to_le_bytes());
+    b.extend(value);
+    b
+}
+
 pub struct Entry {
     pub name: Vec<u8>,
     pub inode: u64,
@@ -49,6 +60,9 @@ pub struct Image {
     inodes: Vec<u8>,
     dirs: Vec<u8>,
     frags: Vec<(u64, u32)>,
+    /// The xattr lists and shared values, and (reference, count) of each id.
+    pub xattr_lists: Vec<u8>,
+    pub xattr_ids: Vec<(u64, u32)>,
 }
 
 /// Where the metadata block holding logical byte `at` starts, relative to its
@@ -72,6 +86,8 @@ impl Image {
             inodes: Vec::new(),
             dirs: Vec::new(),
             frags: Vec::new(),
+            xattr_lists: Vec::new(),
+            xattr_ids: Vec::new(),
         }
     }
 
@@ -224,7 +240,12 @@ impl Image {
     }
 
     /// An extended directory inode over a listing described by the caller.
-    pub fn dir_inode(&mut self, (block, offset, size): (u32, u16, u32)) -> u64 {
+    pub fn dir_inode(&mut self, listing: (u32, u16, u32)) -> u64 {
+        self.xattr_dir(listing, NO_FRAG)
+    }
+
+    /// The same with an xattr index.
+    pub fn xattr_dir(&mut self, (block, offset, size): (u32, u16, u32), xattr: u32) -> u64 {
         let mut b = Self::header(8);
         b.extend(2u32.to_le_bytes()); // nlink
         b.extend(size.to_le_bytes());
@@ -232,8 +253,22 @@ impl Image {
         b.extend(1u32.to_le_bytes()); // parent
         b.extend(0u16.to_le_bytes()); // index count
         b.extend(offset.to_le_bytes());
-        b.extend(NO_FRAG.to_le_bytes()); // xattr
+        b.extend(xattr.to_le_bytes());
         self.inode(&b)
+    }
+
+    /// Append `bytes` to the xattr lists and return the reference to them.
+    pub fn xattr_bytes(&mut self, bytes: &[u8]) -> u64 {
+        let at = self.xattr_lists.len();
+        self.xattr_lists.extend(bytes);
+        (u64::from(meta_block(at)) << 16) | (at % META) as u64
+    }
+
+    /// A list of `count` attributes; returns its xattr id.
+    pub fn xattr_id(&mut self, list: &[u8], count: u32) -> u32 {
+        let reference = self.xattr_bytes(list);
+        self.xattr_ids.push((reference, count));
+        u32::try_from(self.xattr_ids.len() - 1).unwrap()
     }
 
     pub fn dir(&mut self, entries: &[Entry]) -> u64 {
@@ -270,6 +305,30 @@ impl Image {
         let id_start = img.len() as u64;
         img.extend(id_block.to_le_bytes());
 
+        let mut xattr_table = u64::MAX;
+        if !self.xattr_ids.is_empty() {
+            let lists = img.len() as u64;
+            meta_table(&mut img, &self.xattr_lists);
+            let mut pointers = Vec::new();
+            for chunk in self.xattr_ids.chunks(512) {
+                pointers.push(img.len() as u64);
+                let mut table = Vec::new();
+                for (reference, count) in chunk {
+                    table.extend(reference.to_le_bytes());
+                    table.extend(count.to_le_bytes());
+                    table.extend([0u8; 4]);
+                }
+                meta_table(&mut img, &table);
+            }
+            xattr_table = img.len() as u64;
+            img.extend(lists.to_le_bytes());
+            img.extend(u32::try_from(self.xattr_ids.len()).unwrap().to_le_bytes());
+            img.extend([0u8; 4]);
+            for p in pointers {
+                img.extend(p.to_le_bytes());
+            }
+        }
+
         let used = img.len() as u64;
         let mut sb = Vec::new();
         sb.extend(0x7371_7368u32.to_le_bytes());
@@ -287,7 +346,7 @@ impl Image {
             root,
             used,
             id_start,
-            u64::MAX,
+            xattr_table,
             inode_start,
             dir_start,
             frag_start,

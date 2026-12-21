@@ -12,6 +12,16 @@ pub(crate) const NO_FRAGMENT: u32 = 0xFFFF_FFFF;
 /// this is far past anything a producer can have read from a file system.
 const MAX_SYMLINK_TARGET: u32 = 65_535;
 
+pub(crate) const NO_XATTR: u32 = 0xFFFF_FFFF;
+
+/// Where an inode states its xattr index. Only the extended types have one.
+#[derive(Clone, Copy)]
+pub(crate) enum XattrIndex {
+    Stated(u32),
+    /// An extended symlink puts it after the target.
+    AfterTarget(MetaCursor, u32),
+}
+
 pub(crate) enum Body {
     Directory {
         /// Block and offset of the listing, relative to the directory table.
@@ -67,6 +77,7 @@ pub(crate) struct Inode {
     pub(crate) class: Class,
     pub(crate) size: u64,
     pub(crate) body: Body,
+    pub(crate) xattr: XattrIndex,
 }
 
 /// Read the fixed part of the inode at `cursor`, on a volume with `ids` entries
@@ -96,18 +107,31 @@ pub(crate) fn read_inode<S: BlockSource>(
         2 => 16,
         9 => 40,
         3 | 10 => 8,
+        11 | 12 => 12,
+        13 | 14 => 8,
         _ => 0,
     };
     let fields = b
         .get_mut(..len)
         .ok_or(FoldError::Corrupt("squashfs: inode length"))?;
     blocks.read_metadata(&mut cursor, fields)?;
+    let mut xattr = XattrIndex::Stated(match itype {
+        8 => le_u32(&b, 20)?,
+        9 => le_u32(&b, 36)?,
+        11 | 12 => le_u32(&b, 8)?,
+        13 | 14 => le_u32(&b, 4)?,
+        _ => NO_XATTR,
+    });
+    if itype == 10 {
+        xattr = XattrIndex::AfterTarget(cursor, le_u32(&b, 4)?);
+    }
     Ok(match itype {
         1 => {
             let size = u32::from(le_u16(&b, 8)?);
             Inode {
                 head,
                 class,
+                xattr,
                 size: u64::from(size),
                 body: Body::Directory {
                     block: le_u32(&b, 0)?,
@@ -123,6 +147,7 @@ pub(crate) fn read_inode<S: BlockSource>(
             Inode {
                 head,
                 class,
+                xattr,
                 size: u64::from(size),
                 body: Body::Directory {
                     block: le_u32(&b, 8)?,
@@ -136,6 +161,7 @@ pub(crate) fn read_inode<S: BlockSource>(
         2 => Inode {
             head,
             class,
+            xattr,
             size: u64::from(le_u32(&b, 12)?),
             body: Body::File {
                 blocks_start: u64::from(le_u32(&b, 0)?),
@@ -147,6 +173,7 @@ pub(crate) fn read_inode<S: BlockSource>(
         9 => Inode {
             head,
             class,
+            xattr,
             size: le_u64(&b, 8)?,
             body: Body::File {
                 blocks_start: le_u64(&b, 0)?,
@@ -163,6 +190,7 @@ pub(crate) fn read_inode<S: BlockSource>(
             Inode {
                 head,
                 class,
+                xattr,
                 size: u64::from(len),
                 body: Body::Symlink {
                     target: cursor,
@@ -173,6 +201,7 @@ pub(crate) fn read_inode<S: BlockSource>(
         _ => Inode {
             head,
             class,
+            xattr,
             size: 0,
             body: Body::Other,
         },

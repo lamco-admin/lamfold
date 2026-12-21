@@ -23,6 +23,14 @@ pub struct ReadPolicy {
     /// Most data blocks a file may claim. Reading a file that claims more fails
     /// with `FileTooLarge`; listing and stat don't depend on it.
     pub max_file_blocks: u64,
+    /// Most extended attributes one node may have. Past it,
+    /// [`SquashFs::xattrs`](crate::SquashFs::xattrs) fails with
+    /// `FileTooLarge`.
+    pub max_xattrs: usize,
+    /// Most bytes of names and values one call to
+    /// [`SquashFs::xattrs`](crate::SquashFs::xattrs) returns. Past it, the call
+    /// fails with `FileTooLarge`.
+    pub max_xattr_bytes: usize,
 }
 
 /// Default for [`ReadPolicy::metadata_cache_bytes`]: 1 MiB, 128 metadata blocks.
@@ -44,6 +52,13 @@ pub const DEFAULT_MAX_DIR_ENTRIES: usize = 1 << 20;
 /// the 128 KiB block size mksquashfs defaults to and 64 GiB at 4 KiB.
 pub const DEFAULT_MAX_FILE_BLOCKS: u64 = 1 << 24;
 
+/// Default for [`ReadPolicy::max_xattrs`].
+pub const DEFAULT_MAX_XATTRS: usize = 4096;
+
+/// Default for [`ReadPolicy::max_xattr_bytes`]: 1 MiB, sixteen of the largest
+/// values Linux can set.
+pub const DEFAULT_MAX_XATTR_BYTES: usize = 1 << 20;
+
 impl Default for ReadPolicy {
     fn default() -> Self {
         Self {
@@ -52,6 +67,8 @@ impl Default for ReadPolicy {
             fragment_cache_bytes: DEFAULT_FRAGMENT_CACHE_BYTES,
             max_dir_entries: DEFAULT_MAX_DIR_ENTRIES,
             max_file_blocks: DEFAULT_MAX_FILE_BLOCKS,
+            max_xattrs: DEFAULT_MAX_XATTRS,
+            max_xattr_bytes: DEFAULT_MAX_XATTR_BYTES,
         }
     }
 }
@@ -89,6 +106,20 @@ impl ReadPolicy {
     #[must_use]
     pub fn with_max_file_blocks(mut self, blocks: u64) -> Self {
         self.max_file_blocks = blocks;
+        self
+    }
+
+    /// Cap the extended attributes of one node.
+    #[must_use]
+    pub fn with_max_xattrs(mut self, count: usize) -> Self {
+        self.max_xattrs = count;
+        self
+    }
+
+    /// Cap the bytes of extended attribute names and values of one node.
+    #[must_use]
+    pub fn with_max_xattr_bytes(mut self, bytes: usize) -> Self {
+        self.max_xattr_bytes = bytes;
         self
     }
 }
