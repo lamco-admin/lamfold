@@ -6,6 +6,30 @@ All notable changes to lamfold-erofs are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **Compressed files are read a pcluster at a time.** A read maps its offset to
+  the pclusters it needs through the index, decodes each into a buffer sized from
+  the format's own caps (1 MiB encoded, 12 MiB decoded per pcluster), and keeps
+  decoded pclusters in a cache bounded in bytes. 0.1.3 decoded the whole file on
+  the first read of any byte, kept it for the life of the volume, and allocated
+  from the file size the image claimed. A 4 KiB read near the end of a large
+  compressed file now costs one pcluster instead of the whole file, and a whole
+  file read decodes each pcluster once. `read_at`, `read_dir` and `read_link`
+  keep their signatures and results.
+- The index is walked the way erofs-utils does: Each pcluster's block address
+  comes from its pack's base block, so images whose pclusters aren't laid out
+  back to back (deduplicated data) place them correctly.
+- LZ4 pclusters no longer take the preceding output as a dictionary. The format
+  has no cross-pcluster references; a stream that makes one is now an error.
+
+### Added
+
+- `ReadPolicy`, with `cache_bytes` (default 8 MiB: the decoded-pcluster cache,
+  which always keeps the pcluster being read) and `max_decoded_bytes_per_call`
+  (default unlimited), and `Erofs::open_with_policy`, `read_policy` and
+  `set_read_policy`. `FoldFrontend::open` uses the defaults.
+
 ### Fixed
 
 - A file size or offset near the top of `u64` no longer wraps. The end of a read

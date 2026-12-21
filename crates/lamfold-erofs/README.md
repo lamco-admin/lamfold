@@ -35,6 +35,12 @@ metadata here, anchor trust in lamfold's native fs-verity Merkle. Spec:
 | Fragments and all-fragments (Fedora's live images, lorax), compressed directories (`--zD`), the 48-bit layout, metabox, extra devices, unknown incompat features | Refused at open with `Unsupported` |
 | ztailpacking, interlaced pclusters, 8-byte chunk indexes (mkfs writes them only for a blob device), Linux 7.2's hole pclusters (no released erofs-utils writes them yet) | Refused per file with `Unsupported` |
 
+Compressed files are read a pcluster at a time: A read decodes only the
+pclusters it needs into buffers held to the format's caps (1 MiB encoded, 12 MiB
+decoded), and decoded pclusters are kept in a cache bounded in bytes (8 MiB by
+default; `ReadPolicy::with_cache_bytes` changes it). Peak memory for a whole-file
+read is the output plus one pcluster plus the cache.
+
 Nothing on the refused list is misread: An image that uses one of them fails to
 open, or the file that uses it fails to read, with a typed error.
 

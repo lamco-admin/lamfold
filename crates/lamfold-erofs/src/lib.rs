@@ -11,14 +11,35 @@
 //! [`lamfold::SubstrateCtx`] the read path verifies every data block against the
 //! trusted leaf layer and refuses tampered media.
 //!
-//! Scope: the **uncompressed** read path — superblock, compact + extended
-//! inodes, the `FLAT_PLAIN` and `FLAT_INLINE` data layouts, directory blocks,
-//! and symlinks. Deferred: compressed clusters (lz4/lzma/zstd/deflate — the
-//! second stage), chunk-based files, xattrs, and the shared-xattr area.
+//! Scope: superblock, compact and extended inodes, `FLAT_PLAIN`, `FLAT_INLINE`
+//! and chunk-based data, directories, symlinks, and compressed files (full and
+//! compact indexes, big pclusters; LZ4, LZMA, DEFLATE and zstd behind their
+//! features). What it refuses is listed in the README; each refusal is a typed
+//! error, never a misread.
+//!
+//! ## How a compressed read works
+//!
+//! A compressed file is a sequence of independent pclusters (the format's
+//! encoded units), each decoding to the logical range between its HEAD index
+//! entry and the next one. A read at `(inode, offset, len)` finds the HEAD for
+//! `offset` from the few index entries around it, reads and decodes that one
+//! pcluster into a buffer of its decoded length, copies out what the read
+//! needs, and moves to the next pcluster. The buffers are held to the format's
+//! caps (at most 1 MiB encoded and 12 MiB decoded per pcluster,
+//! `Z_EROFS_PCLUSTER_MAX_SIZE` and `Z_EROFS_PCLUSTER_MAX_DSIZE`), so no
+//! allocation depends on a size the image claims for the whole file.
+//!
+//! Decoded pclusters are kept in a cache bounded in bytes
+//! ([`ReadPolicy::cache_bytes`], 8 MiB by default), least recently used out
+//! first, so reading a file front to back decodes each pcluster once and holds
+//! about one pcluster plus the cache, and a block-sized read at the end of a
+//! large file doesn't decode the rest.
 //!
 //! Derived only from the public EROFS on-disk format — the kernel header
 //! `fs/erofs/erofs_fs.h` is itself **SPDX MIT**, so it is referenced directly;
-//! the GPL-2 `fs/erofs` *driver* is fenced off (never read or copied).
+//! the GPL-2 `fs/erofs` *driver* is fenced off (never read or copied). The
+//! compression map follows erofs-utils' `lib/zmap.c`, read under its MIT option;
+//! see the NOTICE.
 
 #![cfg_attr(not(any(test, feature = "std")), no_std)]
 #![forbid(unsafe_code)]
@@ -26,5 +47,10 @@
 extern crate alloc;
 
 mod erofs;
+mod extent_cache;
+mod pcluster;
+mod policy;
+mod zmap;
 
 pub use erofs::Erofs;
+pub use policy::{ReadPolicy, DEFAULT_CACHE_BYTES};
