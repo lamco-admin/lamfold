@@ -26,3 +26,4 @@ $MKFS94 -d0 -zzstd -C16384 -E fragments,fragdedupe=inode frag_zstd.erofs "$WORK/
 $MKFS -d0 -zlz4hc,12 -C16384 -E fragments,dedupe,ztailpacking frag_dedupe_zt.erofs "$WORK/main"
 $MKFS -d0 -zdeflate -E dedupe dedupe_deflate.erofs "$WORK/main"
 $MKFS -d0 -zlzma -C16384 -E dedupe dedupe_lzma.erofs "$WORK/partial"
+./pack-fixtures.sh

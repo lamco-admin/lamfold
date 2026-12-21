@@ -3,6 +3,10 @@
 //! Fixtures are real `mkfs.erofs` images, which set `feature_compat` bit 0 and
 //! carry a CRC-32C of the superblock block, patched here one byte at a time.
 
+#[macro_use]
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use lamfold::{BlockCache, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 
@@ -19,7 +23,7 @@ fn open(img: &[u8]) -> Result<(), FoldError> {
 }
 
 fn lz4_image() -> Vec<u8> {
-    include_bytes!("fixtures/comp_lz4.erofs").to_vec()
+    fixture!("comp_lz4.erofs").to_vec()
 }
 
 #[test]
@@ -64,7 +68,7 @@ fn without_the_flag_the_checksum_is_not_looked_at() {
 fn an_lzma_dictionary_above_the_format_cap_is_corrupt() {
     // comp_lzma.erofs has no extension slots, so the config blob starts right
     // after the 128-byte superblock: a u16 length, then the u32 dictionary size.
-    let mut img = include_bytes!("fixtures/comp_lzma.erofs").to_vec();
+    let mut img = fixture!("comp_lzma.erofs").to_vec();
     let at = SUPER + 128 + 2;
     let dict = u32::from_le_bytes(img[at..at + 4].try_into().unwrap());
     assert!(dict <= 8 << 20, "fixture dictionary {dict}");

@@ -13,6 +13,10 @@
 //! Codec arms are behind their cargo feature; run e.g.
 //! `cargo test -p lamfold-erofs --features deflate,zstd,lzma`.
 
+#[macro_use]
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use lamfold::{BlockCache, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 
@@ -22,7 +26,9 @@ use lamfold_erofs::Erofs;
     feature = "zstd",
     feature = "lzma"
 ))]
-const PAYLOAD: &[u8] = include_bytes!("fixtures/comp_multi.payload");
+fn payload() -> &'static [u8] {
+    fixture!("comp_multi.payload")
+}
 
 #[cfg(any(
     feature = "lz4",
@@ -31,7 +37,7 @@ const PAYLOAD: &[u8] = include_bytes!("fixtures/comp_multi.payload");
     feature = "lzma"
 ))]
 fn decode_whole(img: &'static [u8]) {
-    decode_against(img, PAYLOAD);
+    decode_against(img, payload());
 }
 
 #[cfg(any(
@@ -82,25 +88,25 @@ fn decode_against(img: &'static [u8], payload: &[u8]) {
 #[cfg(feature = "lz4")]
 #[test]
 fn compact_lz4_index_decodes() {
-    decode_whole(include_bytes!("fixtures/comp_lz4.erofs"));
+    decode_whole(fixture!("comp_lz4.erofs"));
 }
 
 #[cfg(feature = "deflate")]
 #[test]
 fn compact_deflate_big_pcluster_decodes() {
-    decode_whole(include_bytes!("fixtures/comp_deflate.erofs"));
+    decode_whole(fixture!("comp_deflate.erofs"));
 }
 
 #[cfg(feature = "zstd")]
 #[test]
 fn compact_zstd_big_pcluster_decodes() {
-    decode_whole(include_bytes!("fixtures/comp_zstd.erofs"));
+    decode_whole(fixture!("comp_zstd.erofs"));
 }
 
 #[cfg(feature = "lzma")]
 #[test]
 fn compact_microlzma_big_pcluster_decodes() {
-    decode_whole(include_bytes!("fixtures/comp_lzma.erofs"));
+    decode_whole(fixture!("comp_lzma.erofs"));
 }
 
 /// Regression: a compact lz4 image whose pcluster stream is RIGHT-ALIGNED within
@@ -111,8 +117,8 @@ fn compact_microlzma_big_pcluster_decodes() {
 #[test]
 fn compact_lz4_right_aligned_stream_decodes() {
     decode_against(
-        include_bytes!("fixtures/comp_ra_lz4.erofs"),
-        include_bytes!("fixtures/comp_ra_lz4.payload"),
+        fixture!("comp_ra_lz4.erofs"),
+        fixture!("comp_ra_lz4.payload"),
     );
 }
 
@@ -124,8 +130,8 @@ fn compact_lz4_right_aligned_stream_decodes() {
 #[test]
 fn compact_trailing_zero_length_head_decodes() {
     decode_against(
-        include_bytes!("fixtures/comp_zerohead.erofs"),
-        include_bytes!("fixtures/comp_zerohead.payload"),
+        fixture!("comp_zerohead.erofs"),
+        fixture!("comp_zerohead.payload"),
     );
 }
 
@@ -136,7 +142,7 @@ fn compact_trailing_zero_length_head_decodes() {
 #[cfg(feature = "deflate")]
 #[test]
 fn ztailpacking_reads_the_inline_tail() {
-    decode_against(include_bytes!("fixtures/comp_ztail.erofs"), PAYLOAD);
+    decode_against(fixture!("comp_ztail.erofs"), payload());
 }
 
 /// Hostile media must never panic or over-read: truncations and byte flips across
@@ -145,7 +151,7 @@ fn ztailpacking_reads_the_inline_tail() {
 /// `garbage_input_never_panics` discipline for the new compact-index parser.
 #[test]
 fn hostile_compact_image_never_panics() {
-    let base: &[u8] = include_bytes!("fixtures/comp_lz4.erofs");
+    let base: &[u8] = fixture!("comp_lz4.erofs");
 
     let probe = |img: &[u8]| {
         let mut cache = BlockCache::new(0);

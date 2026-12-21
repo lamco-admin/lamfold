@@ -2,6 +2,10 @@
 //! reader allocate or loop in proportion to the claim, or panic on overflow.
 //! The builders are in `fixtures/craft-hostile.py`.
 
+#[macro_use]
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use lamfold::{BlockCache, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 
@@ -23,7 +27,7 @@ fn with_volume<R>(
 /// before any buffer is sized from it.
 #[test]
 fn a_directory_claiming_500_mib_is_refused_up_front() {
-    with_volume(include_bytes!("fixtures/dir500m.erofs"), |fs, cx| {
+    with_volume(fixture!("dir500m.erofs"), |fs, cx| {
         let root = fs.root();
         let r = fs.read_dir(root, cx);
         assert!(
@@ -39,7 +43,7 @@ fn a_directory_claiming_500_mib_is_refused_up_front() {
 /// variant with 131072 chunks).
 #[test]
 fn a_chunk_based_directory_is_refused_not_amplified() {
-    with_volume(include_bytes!("fixtures/chunkdir-8192.erofs"), |fs, cx| {
+    with_volume(fixture!("chunkdir-8192.erofs"), |fs, cx| {
         let root = fs.root();
         let r = fs.read_dir(root, cx);
         assert!(

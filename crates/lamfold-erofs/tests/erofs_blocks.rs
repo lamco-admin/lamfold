@@ -5,6 +5,10 @@
 //! logical cluster of up to 14 bits; 32 and 64 KiB images use the full index.
 //! Each test reads every file in the manifest and compares SHA-256 and size.
 
+#[macro_use]
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use lamfold::{
     read_path, BlockCache, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx,
 };
@@ -46,38 +50,38 @@ fn check_every_file(img: &'static [u8], manifest: &str, blkszbits: u8) {
 #[cfg(feature = "lz4")]
 #[test]
 fn blocks_of_8k_with_lz4() {
-    check_every_file(include_bytes!("fixtures/blk8k_lz4.erofs"), SMALL, 13);
+    check_every_file(fixture!("blk8k_lz4.erofs"), SMALL, 13);
 }
 
 #[cfg(feature = "lzma")]
 #[test]
 fn blocks_of_8k_with_big_pclusters() {
-    check_every_file(include_bytes!("fixtures/blk8k_lzma_C32k.erofs"), SMALL, 13);
+    check_every_file(fixture!("blk8k_lzma_C32k.erofs"), SMALL, 13);
 }
 
 #[cfg(feature = "lz4")]
 #[test]
 fn blocks_of_8k_with_ztailpacking() {
-    check_every_file(include_bytes!("fixtures/blk8k_zt_lz4hc.erofs"), SMALL, 13);
+    check_every_file(fixture!("blk8k_zt_lz4hc.erofs"), SMALL, 13);
 }
 
 #[cfg(feature = "zstd")]
 #[test]
 fn blocks_of_16k_with_zstd() {
-    check_every_file(include_bytes!("fixtures/blk16k_zstd.erofs"), SMALL, 14);
+    check_every_file(fixture!("blk16k_zstd.erofs"), SMALL, 14);
 }
 
 #[cfg(feature = "lz4")]
 #[test]
 fn blocks_of_16k_with_fragments() {
-    check_every_file(include_bytes!("fixtures/blk16k_frag_lz4.erofs"), SMALL, 14);
+    check_every_file(fixture!("blk16k_frag_lz4.erofs"), SMALL, 14);
 }
 
 #[cfg(feature = "lzma")]
 #[test]
 fn blocks_of_16k_with_all_fragments() {
     check_every_file(
-        include_bytes!("fixtures/blk16k_allfrag_lzma.erofs"),
+        fixture!("blk16k_allfrag_lzma.erofs"),
         SMALL,
         14,
     );
@@ -86,19 +90,19 @@ fn blocks_of_16k_with_all_fragments() {
 #[cfg(feature = "deflate")]
 #[test]
 fn blocks_of_32k_with_deflate() {
-    check_every_file(include_bytes!("fixtures/blk32k_deflate.erofs"), LARGE, 15);
+    check_every_file(fixture!("blk32k_deflate.erofs"), LARGE, 15);
 }
 
 #[cfg(feature = "lzma")]
 #[test]
 fn blocks_of_64k_with_lzma() {
-    check_every_file(include_bytes!("fixtures/blk64k_lzma.erofs"), LARGE, 16);
+    check_every_file(fixture!("blk64k_lzma.erofs"), LARGE, 16);
 }
 
 #[cfg(feature = "lz4")]
 #[test]
 fn blocks_of_64k_with_fragments() {
-    check_every_file(include_bytes!("fixtures/blk64k_lz4_frag.erofs"), LARGE, 16);
+    check_every_file(fixture!("blk64k_lz4_frag.erofs"), LARGE, 16);
 }
 
 /// What the superblock may say about the block size: 512 bytes up to the 64 KiB
@@ -106,7 +110,7 @@ fn blocks_of_64k_with_fragments() {
 /// `Unsupported`, and anything else is `Corrupt`.
 #[test]
 fn block_sizes_outside_what_is_tested_are_refused() {
-    let base: &[u8] = include_bytes!("fixtures/dirblkbits_set.erofs");
+    let base: &[u8] = fixture!("dirblkbits_set.erofs");
     let open_with = |bits: u8| {
         let mut img = base.to_vec();
         img[1024 + 12] = bits;

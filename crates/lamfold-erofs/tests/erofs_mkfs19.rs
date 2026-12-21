@@ -6,6 +6,10 @@
 //! Run with the codecs on: `cargo test -p lamfold-erofs --features deflate,zstd,lzma`.
 #![cfg(all(feature = "zstd", feature = "lzma"))]
 
+#[macro_use]
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use lamfold::{
     BlockCache, FileKind, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx,
 };
@@ -73,7 +77,7 @@ fn check_tree(img: &'static [u8], count: usize, base: usize) {
 /// tried offset 0 first, which decodes "successfully" into wrong bytes.
 #[test]
 fn lz4_stream_starts_after_zero_padding() {
-    let mut fs = open(include_bytes!("fixtures/lz4_zeropad.erofs")).unwrap();
+    let mut fs = open(fixture!("lz4_zeropad.erofs")).unwrap();
     let data = read(&mut fs, "lz4pad.bin");
     let want = include_str!("fixtures/lz4_zeropad.sha256").trim();
     let got: String = Sha256::digest(&data)
@@ -87,22 +91,22 @@ fn lz4_stream_starts_after_zero_padding() {
 /// boundary. 0.1.1 then placed every big pcluster one block too far.
 #[test]
 fn big_pcluster_index_on_a_32_byte_boundary() {
-    check_tree(include_bytes!("fixtures/xattr_zstd.erofs"), 4, 40000);
-    check_tree(include_bytes!("fixtures/xattr_lzma.erofs"), 4, 40000);
+    check_tree(fixture!("xattr_zstd.erofs"), 4, 40000);
+    check_tree(fixture!("xattr_lzma.erofs"), 4, 40000);
 }
 
 /// erofs-utils 1.9's custom LZMA lc/lp/pb, stored inverted in each stream's
 /// first byte. 0.1.1 assumed the default properties.
 #[test]
 fn lzma_properties_come_from_the_stream() {
-    check_tree(include_bytes!("fixtures/lzma_props.erofs"), 3, 30000);
+    check_tree(fixture!("lzma_props.erofs"), 3, 30000);
 }
 
 /// Logical clusters follow the block size. 0.1.1 assumed 4 KiB.
 #[test]
 fn blocks_smaller_than_4k() {
-    check_tree(include_bytes!("fixtures/blk1024_zstd.erofs"), 3, 30000);
-    check_tree(include_bytes!("fixtures/blk2048_lz4hc.erofs"), 3, 30000);
+    check_tree(fixture!("blk1024_zstd.erofs"), 3, 30000);
+    check_tree(fixture!("blk2048_lz4hc.erofs"), 3, 30000);
 }
 
 fn refused(img: &'static [u8]) -> &'static str {
@@ -142,8 +146,8 @@ fn read_every_file(
 #[test]
 fn fragment_images_open_and_read() {
     for img in [
-        &include_bytes!("fixtures/refuse_fragments.erofs")[..],
-        &include_bytes!("fixtures/refuse_dircompress.erofs")[..],
+        fixture!("refuse_fragments.erofs"),
+        fixture!("refuse_dircompress.erofs"),
     ] {
         let mut cache = BlockCache::new(0);
         let nov = NoVerifier;
@@ -160,6 +164,6 @@ fn fragment_images_open_and_read() {
 /// Layouts this reader can't read are refused at open.
 #[test]
 fn unsupported_layouts_are_refused_at_open() {
-    assert!(refused(include_bytes!("fixtures/refuse_48bit.erofs")).contains("48-bit"));
-    assert!(refused(include_bytes!("fixtures/refuse_metabox.erofs")).contains("metabox"));
+    assert!(refused(fixture!("refuse_48bit.erofs")).contains("48-bit"));
+    assert!(refused(fixture!("refuse_metabox.erofs")).contains("metabox"));
 }

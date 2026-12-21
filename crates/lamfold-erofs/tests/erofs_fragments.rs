@@ -8,6 +8,10 @@
 //! refused at open, failed per file, or (for deduplicated deflate and lzma)
 //! failed per file with a decoder error before this reader handled them.
 
+#[macro_use]
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use lamfold::{read_path, BlockCache, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 use sha2::{Digest, Sha256};
@@ -64,7 +68,7 @@ fn assert_uses(img: &[u8], incompat_bit: u32, packed_inode: bool) {
 #[cfg(feature = "lz4")]
 #[test]
 fn ztailpacking_lz4hc_reads_every_file() {
-    let img = include_bytes!("fixtures/frag_zt_lz4hc.erofs");
+    let img = fixture!("frag_zt_lz4hc.erofs");
     assert_uses(img, INCOMPAT_ZTAILPACKING, false);
     check_every_file(img, MAIN);
 }
@@ -72,7 +76,7 @@ fn ztailpacking_lz4hc_reads_every_file() {
 #[cfg(feature = "lzma")]
 #[test]
 fn ztailpacking_lzma_reads_every_file() {
-    let img = include_bytes!("fixtures/frag_zt_lzma.erofs");
+    let img = fixture!("frag_zt_lzma.erofs");
     assert_uses(img, INCOMPAT_ZTAILPACKING, false);
     check_every_file(img, MAIN);
 }
@@ -82,7 +86,7 @@ fn ztailpacking_lzma_reads_every_file() {
 #[cfg(feature = "lz4")]
 #[test]
 fn fragments_lz4_reads_every_file() {
-    let img = include_bytes!("fixtures/frag_lz4.erofs");
+    let img = fixture!("frag_lz4.erofs");
     assert_uses(img, INCOMPAT_FRAGMENTS, true);
     check_every_file(img, MAIN);
 }
@@ -92,7 +96,7 @@ fn fragments_lz4_reads_every_file() {
 #[cfg(feature = "lzma")]
 #[test]
 fn all_fragments_lzma_reads_every_file() {
-    let img = include_bytes!("fixtures/frag_all_lzma.erofs");
+    let img = fixture!("frag_all_lzma.erofs");
     assert_uses(img, INCOMPAT_FRAGMENTS, true);
     check_every_file(img, MAIN);
 }
@@ -100,7 +104,7 @@ fn all_fragments_lzma_reads_every_file() {
 #[cfg(feature = "zstd")]
 #[test]
 fn fragments_zstd_reads_every_file() {
-    let img = include_bytes!("fixtures/frag_zstd.erofs");
+    let img = fixture!("frag_zstd.erofs");
     assert_uses(img, INCOMPAT_FRAGMENTS, true);
     check_every_file(img, MAIN);
 }
@@ -109,7 +113,7 @@ fn fragments_zstd_reads_every_file() {
 #[cfg(feature = "lz4")]
 #[test]
 fn fragments_dedupe_ztailpacking_reads_every_file() {
-    let img = include_bytes!("fixtures/frag_dedupe_zt.erofs");
+    let img = fixture!("frag_dedupe_zt.erofs");
     assert_uses(img, INCOMPAT_FRAGMENTS | INCOMPAT_ZTAILPACKING, true);
     check_every_file(img, MAIN);
 }
@@ -119,7 +123,7 @@ fn fragments_dedupe_ztailpacking_reads_every_file() {
 #[cfg(feature = "deflate")]
 #[test]
 fn dedupe_deflate_reads_every_file() {
-    check_every_file(include_bytes!("fixtures/dedupe_deflate.erofs"), MAIN);
+    check_every_file(fixture!("dedupe_deflate.erofs"), MAIN);
 }
 
 /// The same for lzma, whose decoder checks that a stream ends where it was told
@@ -131,7 +135,7 @@ fn dedupe_deflate_reads_every_file() {
 #[cfg(feature = "lzma")]
 #[test]
 fn dedupe_lzma_reads_every_file() {
-    check_every_file(include_bytes!("fixtures/dedupe_lzma.erofs"), PARTIAL);
+    check_every_file(fixture!("dedupe_lzma.erofs"), PARTIAL);
 }
 
 /// The packed inode is named by the superblock, so a hostile image can name
@@ -144,7 +148,7 @@ fn dedupe_lzma_reads_every_file() {
 fn a_hostile_packed_inode_is_an_error_not_a_loop() {
     use lamfold::FoldError;
 
-    let orig: &[u8] = include_bytes!("fixtures/frag_lz4.erofs");
+    let orig: &[u8] = fixture!("frag_lz4.erofs");
     let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
     let mut cx = SubstrateCtx {

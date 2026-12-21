@@ -5,10 +5,18 @@
 //! bytes) and `sub/mid.bin` (5,000) have inodes of the right size and no data
 //! blocks, so reading them as the inode describes gave zeros with no error.
 
+#[macro_use]
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use lamfold::{BlockCache, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 
-const IMG: &[u8] = include_bytes!("fixtures/composefs_small.erofs");
+fn img() -> &'static [u8] {
+
+    fixture!("composefs_small.erofs")
+
+}
 
 fn with_volume(f: impl FnOnce(&mut Erofs<SliceSource<'static>>, &mut SubstrateCtx<'_>)) {
     let mut cache = BlockCache::new(0);
@@ -17,7 +25,7 @@ fn with_volume(f: impl FnOnce(&mut Erofs<SliceSource<'static>>, &mut SubstrateCt
         cache: &mut cache,
         verifier: &nov,
     };
-    let mut fs = Erofs::open(SliceSource::new(IMG), &mut cx).unwrap();
+    let mut fs = Erofs::open(SliceSource::new(img()), &mut cx).unwrap();
     f(&mut fs, &mut cx);
 }
 

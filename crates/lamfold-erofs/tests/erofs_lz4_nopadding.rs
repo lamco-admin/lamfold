@@ -10,6 +10,10 @@
 
 #![cfg(feature = "lz4")]
 
+#[macro_use]
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use lamfold::{read_path, BlockCache, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 use sha2::{Digest, Sha256};
@@ -46,10 +50,10 @@ fn check_every_file(img: &'static [u8]) {
 
 #[test]
 fn legacy_compress_image_reads_byte_for_byte() {
-    check_every_file(include_bytes!("fixtures/lz4_legacy.erofs"));
+    check_every_file(fixture!("lz4_legacy.erofs"));
 }
 
 #[test]
 fn dedupe_image_reads_byte_for_byte() {
-    check_every_file(include_bytes!("fixtures/lz4_dedupe.erofs"));
+    check_every_file(fixture!("lz4_dedupe.erofs"));
 }

@@ -6,13 +6,21 @@
 
 #![cfg(feature = "verity")]
 
+#[macro_use]
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use lamfold::{
     BlockCache, FoldError, FoldFrontend, HashAlgorithm, MerkleVerifier, SliceSource, SubstrateCtx,
     DEFAULT_BLOCK_LOG,
 };
 use lamfold_erofs::Erofs;
 
-const IMG: &[u8] = include_bytes!("fixtures/erofs.img");
+fn img() -> &'static [u8] {
+
+    fixture!("erofs.img")
+
+}
 
 fn big_content() -> Vec<u8> {
     (0..300_000).map(|i| (i % 256) as u8).collect()
@@ -33,7 +41,7 @@ fn shepherd_passes_genuine_and_refuses_tampered() {
         cache: &mut cache,
         verifier: &verifier,
     };
-    let mut fs = Erofs::open(SliceSource::new(IMG), &mut cx).unwrap();
+    let mut fs = Erofs::open(SliceSource::new(img()), &mut cx).unwrap();
     let root = fs.root();
     let big = fs.lookup(root, "big.dat", &mut cx).unwrap().unwrap();
     let mut buf = vec![0u8; 300_000];
@@ -42,7 +50,7 @@ fn shepherd_passes_genuine_and_refuses_tampered() {
 
     // Tamper the medium: flip one byte inside big.dat's first full data block
     // (full blocks live at byte 4096 — raw_blkaddr 1).
-    let mut tampered = IMG.to_vec();
+    let mut tampered = img().to_vec();
     tampered[4096 + 100] ^= 0x01;
 
     let mut cache2 = BlockCache::new(0);

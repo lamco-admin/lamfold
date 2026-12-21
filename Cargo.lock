@@ -115,6 +115,7 @@ name = "lamfold-erofs"
 version = "0.1.3"
 dependencies = [
  "lamfold",
+ "ruzstd",
  "sha2",
 ]
 

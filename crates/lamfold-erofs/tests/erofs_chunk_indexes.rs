@@ -7,11 +7,19 @@
 //! `fixtures/chunk_indexes.erofs` holds a dense file and a sparse one (holes at
 //! the start, middle and end) in 8192-byte chunks. See `fixtures/regenerate.sh`.
 
+#[macro_use]
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use lamfold::{read_path, BlockCache, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 use sha2::{Digest, Sha256};
 
-const IMG: &[u8] = include_bytes!("fixtures/chunk_indexes.erofs");
+fn img() -> &'static [u8] {
+
+    fixture!("chunk_indexes.erofs")
+
+}
 const MANIFEST: &str = include_str!("fixtures/chunk_indexes.sha256");
 
 #[test]
@@ -22,7 +30,7 @@ fn files_with_8_byte_chunk_indexes_read_byte_for_byte() {
         cache: &mut cache,
         verifier: &nov,
     };
-    let mut fs = Erofs::open(SliceSource::new(IMG), &mut cx).unwrap();
+    let mut fs = Erofs::open(SliceSource::new(img()), &mut cx).unwrap();
     for line in MANIFEST.lines() {
         let mut it = line.splitn(3, ' ');
         let (want, size, path) = (it.next().unwrap(), it.next().unwrap(), it.next().unwrap());
@@ -48,7 +56,7 @@ fn a_chunk_read_at_the_top_of_u64_does_not_overflow() {
         verifier: &nov,
     };
     let mut fs = Erofs::open(
-        SliceSource::new(include_bytes!("fixtures/chunkend.erofs")),
+        SliceSource::new(fixture!("chunkend.erofs")),
         &mut cx,
     )
     .unwrap();

@@ -10,14 +10,24 @@
 //! `comp.payload` is the ground truth: the reader's decode must reproduce it
 //! byte-for-byte.
 
+#[macro_use]
+#[path = "support/fixture.rs"]
+mod fixture;
+
 #[cfg(feature = "lz4")]
 use lamfold::FileKind;
 use lamfold::{BlockCache, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 
-const IMG: &[u8] = include_bytes!("fixtures/comp.erofs");
+fn img() -> &'static [u8] {
+
+    fixture!("comp.erofs")
+
+}
 #[cfg(feature = "lz4")]
-const PAYLOAD: &[u8] = include_bytes!("fixtures/comp.payload");
+fn payload() -> &'static [u8] {
+    fixture!("comp.payload")
+}
 
 fn open() -> (Erofs<SliceSource<'static>>, BlockCache, NoVerifier) {
     let mut cache = BlockCache::new(0);
@@ -26,7 +36,7 @@ fn open() -> (Erofs<SliceSource<'static>>, BlockCache, NoVerifier) {
         cache: &mut cache,
         verifier: &nov,
     };
-    let fs = Erofs::open(SliceSource::new(IMG), &mut cx).unwrap();
+    let fs = Erofs::open(SliceSource::new(img()), &mut cx).unwrap();
     (fs, cache, nov)
 }
 
@@ -52,12 +62,12 @@ fn full_decode_matches_source_byte_for_byte() {
     let comp = fs.lookup(root, "comp.bin", &mut cx).unwrap().unwrap();
     let md = fs.metadata(comp, &mut cx).unwrap();
     assert_eq!(md.kind, FileKind::Regular);
-    assert_eq!(md.size as usize, PAYLOAD.len());
+    assert_eq!(md.size as usize, payload().len());
 
-    let mut buf = vec![0u8; PAYLOAD.len()];
+    let mut buf = vec![0u8; payload().len()];
     let n = fs.read_at(comp, 0, &mut buf, &mut cx).unwrap();
-    assert_eq!(n, PAYLOAD.len());
-    assert!(buf == PAYLOAD, "decoded bytes diverge from source");
+    assert_eq!(n, payload().len());
+    assert!(buf == payload(), "decoded bytes diverge from source");
 
     // Reading past EOF yields nothing.
     assert_eq!(fs.read_at(comp, md.size, &mut buf, &mut cx).unwrap(), 0);
@@ -85,7 +95,7 @@ fn partial_reads_straddling_pclusters_match() {
         let mut got = vec![0u8; len];
         let n = fs.read_at(comp, off as u64, &mut got, &mut cx).unwrap();
         assert_eq!(n, len, "short read at off={off}");
-        assert_eq!(&got[..n], &PAYLOAD[off..off + len], "mismatch at off={off}");
+        assert_eq!(&got[..n], &payload()[off..off + len], "mismatch at off={off}");
     }
 }
 

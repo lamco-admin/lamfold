@@ -21,3 +21,4 @@ $MKFS -d0 -b16384 -zlzma -E all-fragments,fragdedupe=inode blk16k_allfrag_lzma.e
 $MKFS -d0 -b32768 -zdeflate blk32k_deflate.erofs "$WORK/large"
 $MKFS -d0 -b65536 -zlzma blk64k_lzma.erofs "$WORK/large"
 $MKFS -d0 -b65536 -zlz4 -E fragments blk64k_lz4_frag.erofs "$WORK/large"
+./pack-fixtures.sh

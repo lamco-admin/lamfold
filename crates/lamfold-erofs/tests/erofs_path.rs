@@ -2,13 +2,21 @@
 //! symlink, list a directory by path — the surface a host (LamBoot `FsBackend`)
 //! consumes. Same `erofs.img` fixture as `erofs_base.rs`.
 
+#[macro_use]
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use lamfold::{
     metadata_path, read_dir_path, read_path, BlockCache, FileKind, FoldFrontend, NoVerifier,
     SliceSource, SubstrateCtx,
 };
 use lamfold_erofs::Erofs;
 
-const IMG: &[u8] = include_bytes!("fixtures/erofs.img");
+fn img() -> &'static [u8] {
+
+    fixture!("erofs.img")
+
+}
 
 #[test]
 fn reads_by_path_and_follows_symlink() {
@@ -18,7 +26,7 @@ fn reads_by_path_and_follows_symlink() {
         cache: &mut cache,
         verifier: &nov,
     };
-    let mut fs = Erofs::open(SliceSource::new(IMG), &mut cx).unwrap();
+    let mut fs = Erofs::open(SliceSource::new(img()), &mut cx).unwrap();
 
     assert_eq!(
         read_path(&mut fs, &mut cx, "/readme.txt").unwrap(),

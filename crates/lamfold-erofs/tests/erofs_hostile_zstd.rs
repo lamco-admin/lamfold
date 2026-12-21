@@ -8,10 +8,18 @@
 
 #![cfg(feature = "zstd")]
 
+#[macro_use]
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use lamfold::{BlockCache, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 
-const IMG: &[u8] = include_bytes!("fixtures/zstdshort3.erofs");
+fn img() -> &'static [u8] {
+
+    fixture!("zstdshort3.erofs")
+
+}
 
 #[test]
 fn a_short_frame_is_an_error_not_shifted_bytes() {
@@ -21,7 +29,7 @@ fn a_short_frame_is_an_error_not_shifted_bytes() {
         cache: &mut cache,
         verifier: &nov,
     };
-    let mut fs = Erofs::open(SliceSource::new(IMG), &mut cx).unwrap();
+    let mut fs = Erofs::open(SliceSource::new(img()), &mut cx).unwrap();
     let root = fs.root();
     let f = fs.lookup(root, "f", &mut cx).unwrap().unwrap();
     let mut buf = vec![0u8; 4096];

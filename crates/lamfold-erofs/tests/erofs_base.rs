@@ -6,14 +6,22 @@
 //!   /big.dat       byte[i] = i % 256     (300000 B → 73 full blocks + 992 B inline tail)
 //!   /link.txt   → readme.txt             (symlink, inline target)
 
+#[macro_use]
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use lamfold::{BlockCache, FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 
-const IMG: &[u8] = include_bytes!("fixtures/erofs.img");
+fn img() -> &'static [u8] {
+
+    fixture!("erofs.img")
+
+}
 
 #[test]
 fn probe_accepts_erofs() {
-    let mut src = SliceSource::new(IMG);
+    let mut src = SliceSource::new(img());
     assert!(Erofs::probe(&mut src).unwrap());
 }
 
@@ -33,7 +41,7 @@ fn walks_tree_inline_extent_and_symlink() {
         verifier: &nov,
     };
 
-    let mut fs = Erofs::open(SliceSource::new(IMG), &mut cx).unwrap();
+    let mut fs = Erofs::open(SliceSource::new(img()), &mut cx).unwrap();
     let root = fs.root();
 
     let names: Vec<String> = fs

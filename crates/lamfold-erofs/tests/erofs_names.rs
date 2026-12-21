@@ -1,6 +1,10 @@
 //! What a directory entry's name may be. The builders are in
 //! `fixtures/craft-hostile.py` (`names-fixtures`).
 
+#[macro_use]
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use lamfold::{BlockCache, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 
@@ -25,7 +29,7 @@ fn list(img: &'static [u8]) -> Result<Vec<String>, FoldError> {
 /// listing `x\0y` as a second `x`.
 #[test]
 fn a_nul_inside_a_name_is_corrupt() {
-    let r = list(include_bytes!("fixtures/names_nul.erofs"));
+    let r = list(fixture!("names_nul.erofs"));
     assert!(matches!(r, Err(FoldError::Corrupt(_))), "{r:?}");
 }
 
@@ -33,7 +37,7 @@ fn a_nul_inside_a_name_is_corrupt() {
 /// by a path.
 #[test]
 fn a_slash_inside_a_name_is_corrupt() {
-    let r = list(include_bytes!("fixtures/names_slash.erofs"));
+    let r = list(fixture!("names_slash.erofs"));
     assert!(matches!(r, Err(FoldError::Corrupt(_))), "{r:?}");
 }
 
@@ -41,7 +45,7 @@ fn a_slash_inside_a_name_is_corrupt() {
 /// padding after the block's last name is not part of it.
 #[test]
 fn names_that_are_not_utf8_list_with_replacement_characters() {
-    let r = list(include_bytes!("fixtures/names_bytes.erofs")).unwrap();
+    let r = list(fixture!("names_bytes.erofs")).unwrap();
     assert_eq!(r, ["ok", "\u{fffd}\u{fffd}", "last"]);
 }
 
@@ -50,7 +54,7 @@ fn names_that_are_not_utf8_list_with_replacement_characters() {
 /// image that sets it reads as it does with it clear.
 #[test]
 fn dirblkbits_does_not_change_how_directories_read() {
-    let r = list(include_bytes!("fixtures/dirblkbits_set.erofs")).unwrap();
+    let r = list(fixture!("dirblkbits_set.erofs")).unwrap();
     assert_eq!(r, ["a", "b"]);
 }
 
@@ -62,6 +66,6 @@ fn dirblkbits_does_not_change_how_directories_read() {
 /// dictionary cap violation.
 #[test]
 fn lz4_max_distance_is_not_a_bitmap_of_algorithms() {
-    let r = list(include_bytes!("fixtures/lz4_distance.erofs")).unwrap();
+    let r = list(fixture!("lz4_distance.erofs")).unwrap();
     assert_eq!(r, ["a"]);
 }

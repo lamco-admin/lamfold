@@ -3,10 +3,18 @@
 //! `/big.txt @ 8b/37c4...` and `/sub/mid.bin @ 4c/e270...`. The xattr value
 //! carries a leading slash that `composefs-info` drops.
 
+#[macro_use]
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use lamfold::{BlockCache, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 
-const IMG: &[u8] = include_bytes!("fixtures/composefs_small.erofs");
+fn img() -> &'static [u8] {
+
+    fixture!("composefs_small.erofs")
+
+}
 
 #[test]
 fn the_redirect_is_the_object_path_composefs_info_prints() {
@@ -16,7 +24,7 @@ fn the_redirect_is_the_object_path_composefs_info_prints() {
         cache: &mut cache,
         verifier: &nov,
     };
-    let mut fs = Erofs::open(SliceSource::new(IMG), &mut cx).unwrap();
+    let mut fs = Erofs::open(SliceSource::new(img()), &mut cx).unwrap();
     let root = fs.root();
     let want = [(
         "big.txt",

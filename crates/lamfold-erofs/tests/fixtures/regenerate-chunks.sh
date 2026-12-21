@@ -107,3 +107,4 @@ for f in chunks extslot_lzma hole_full; do
   cp "$WORK/$f.erofs" "$FX/$f.erofs"
   echo "  $f.erofs $(stat -c %s "$FX/$f.erofs") bytes"
 done
+"$FX/pack-fixtures.sh"

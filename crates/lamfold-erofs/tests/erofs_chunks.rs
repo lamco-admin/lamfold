@@ -4,6 +4,10 @@
 //! a superblock extension slot moves, and ignored Linux 7.2's hole bit.
 #![cfg(feature = "lzma")]
 
+#[macro_use]
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use lamfold::{
     BlockCache, FileKind, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx,
 };
@@ -45,7 +49,7 @@ fn read(img: &'static [u8], name: &str) -> Result<Vec<u8>, FoldError> {
 /// are holes and read as zeros.
 #[test]
 fn chunk_based_files_read() {
-    let img = include_bytes!("fixtures/chunks.erofs");
+    let img = fixture!("chunks.erofs");
     for (i, &len) in SIZES.iter().enumerate() {
         assert!(
             read(img, &format!("f{i}.txt")).unwrap() == payload(i, len),
@@ -63,7 +67,7 @@ fn chunk_based_files_read() {
 /// The LZMA config follows the superblock's extension slot.
 #[test]
 fn compression_configs_follow_extension_slots() {
-    let img = include_bytes!("fixtures/extslot_lzma.erofs");
+    let img = fixture!("extslot_lzma.erofs");
     for (i, &len) in SIZES.iter().enumerate() {
         assert!(
             read(img, &format!("f{i}.txt")).unwrap() == payload(i, len),
@@ -77,7 +81,7 @@ fn compression_configs_follow_extension_slots() {
 #[cfg(feature = "lz4")]
 #[test]
 fn hole_pclusters_are_refused() {
-    let img = include_bytes!("fixtures/hole_full.erofs");
+    let img = fixture!("hole_full.erofs");
     match read(img, "f0.txt") {
         Err(FoldError::Unsupported(why)) => assert_eq!(why, "erofs: hole pcluster not supported"),
         other => panic!(

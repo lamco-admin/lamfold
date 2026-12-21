@@ -3,7 +3,7 @@
 The images here are test data, not source. `regenerate.sh` rebuilds the ones
 made by `mkfs.erofs` (it needs erofs-utils 1.9 for a few of them). The hostile
 images below are assembled byte by byte by `craft-hostile.py` (run it as
-`CRAFT_OUT=. python3 craft-hostile.py NAME [ARG]`; the zstd frames need the
+`CRAFT_OUT=. python3 craft-hostile.py NAME [ARG]`, then `./pack-fixtures.sh`; the zstd frames need the
 `zstd` command line tool). They are sparse, so each is a few blocks of content
 inside zeroes. They are not valid filesystems on purpose. Each one claims
 something its bytes don't back, and the tests pin what the reader does about it.
@@ -53,8 +53,12 @@ bytes that aren't UTF-8, a superblock with `dirblkbits` set, and an LZ4 volume
 whose `lz4_max_distance` has bit 1 set and whose bytes after the superblock
 look like an LZMA config.
 
-All of these images are committed as written (about 4 MB together; the large
-blocks are mostly zero padding that git stores compressed).
+Every image and payload is stored as `NAME.zst` (zstd -19; the images are mostly
+zero padding), about 2 MB together against 4.4 MB raw. `tests/support/fixture.rs`
+unpacks them (`fixture!("NAME")`), `pack-fixtures.sh` packs new ones and each
+`regenerate*.sh` ends by running it. To use an image with a tool, unpack it
+first: `zstd -d NAME.zst`. A test (`fixture_storage.rs`) fails if a raw image is
+committed.
 
 `corpus.sh` is the wider regression run: It builds the images of 44
 option sets from the same trees with whichever mkfs.erofs builds you give it,

@@ -104,3 +104,4 @@ build lz4_dedupe "$WORK/nopad" -zlz4 -E dedupe
 # device, which 1.9 writes with -E force-chunk-indexes. 1.8.6 can't.
 python3 "$FX/chunk-indexes-tree.py" "$WORK/chunkidx" "$FX/chunk_indexes.sha256"
 build chunk_indexes "$WORK/chunkidx" --chunksize=8192 -E force-chunk-indexes
+"$FX/pack-fixtures.sh"

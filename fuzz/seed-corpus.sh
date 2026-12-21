@@ -12,7 +12,12 @@ seed() {
         [ -f "$f" ] && cp -n "$f" "$here/corpus/$target/" || true
     done
 }
-seed fuzz_erofs_walk "$crates"/lamfold-erofs/tests/fixtures/*.erofs "$crates"/lamfold-erofs/tests/fixtures/erofs.img
+# The erofs fixtures are stored as NAME.zst; unpack them into the corpus.
+mkdir -p "$here/corpus/fuzz_erofs_walk"
+for z in "$crates"/lamfold-erofs/tests/fixtures/*.zst; do
+    n=$(basename "$z" .zst)
+    [ -e "$here/corpus/fuzz_erofs_walk/$n" ] || zstd -dc -q "$z" > "$here/corpus/fuzz_erofs_walk/$n"
+done
 seed fuzz_iso_walk "$crates"/lamfold-iso/tests/fixtures/*.iso
 seed fuzz_squash_walk "$crates"/lamfold-squash/tests/fixtures/*.sqfs
 seed fuzz_udf_walk "$crates"/lamfold-udf/tests/fixtures/*.img
@@ -85,7 +90,7 @@ PY
 # the small fixtures with reads at the start, the middle, the end and across a
 # pcluster boundary, and the policy target with a head that allows everything.
 python3 - "$crates/lamfold-erofs/tests/fixtures" "$here/corpus" <<'PY'
-import glob, os, struct, sys
+import glob, os, struct, subprocess, sys
 fx, out = sys.argv[1:3]
 for t in ("fuzz_erofs_read", "fuzz_erofs_compressed", "fuzz_erofs_policy"):
     os.makedirs(os.path.join(out, t), exist_ok=True)
@@ -96,11 +101,11 @@ def op(pick, raw, off, ln):
 
 
 ops = b"".join([op(0, 0, 0, 4096), op(1, 0, 5000, 9000), op(0, 0, 70000, 3000), op(2, 0, 0, 65535), op(0, 1, 0xFFFFFFFF, 100)])
-for path in sorted(glob.glob(fx + "/*.erofs")) + [fx + "/erofs.img"]:
-    image = open(path, "rb").read()
+for path in sorted(glob.glob(fx + "/*.erofs.zst")) + [fx + "/erofs.img.zst"]:
+    image = subprocess.run(["zstd", "-dc", "-q", path], check=True, capture_output=True).stdout
     if len(image) > 150000:
         continue
-    name = os.path.basename(path)
+    name = os.path.basename(path)[:-4]
     body = struct.pack("<I", len(image)) + image + ops
     for t in ("fuzz_erofs_read", "fuzz_erofs_compressed"):
         open(os.path.join(out, t, name), "wb").write(body)

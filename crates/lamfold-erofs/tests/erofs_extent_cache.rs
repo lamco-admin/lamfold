@@ -2,6 +2,10 @@
 
 #![cfg(feature = "lz4")]
 
+#[macro_use]
+#[path = "support/fixture.rs"]
+mod fixture;
+
 #[path = "support/counting_source.rs"]
 mod counting_source;
 
@@ -9,8 +13,14 @@ use counting_source::CountingSource;
 use lamfold::{BlockCache, FoldFrontend, NoVerifier, SubstrateCtx};
 use lamfold_erofs::{Erofs, ReadPolicy};
 
-const IMG: &[u8] = include_bytes!("fixtures/comp.erofs");
-const PAYLOAD: &[u8] = include_bytes!("fixtures/comp.payload");
+fn img() -> &'static [u8] {
+
+    fixture!("comp.erofs")
+
+}
+fn payload() -> &'static [u8] {
+    fixture!("comp.payload")
+}
 
 fn mount(
     policy: ReadPolicy,
@@ -18,7 +28,7 @@ fn mount(
     Erofs<CountingSource<'static>>,
     std::rc::Rc<std::cell::Cell<u64>>,
 ) {
-    let (src, bytes) = CountingSource::new(IMG);
+    let (src, bytes) = CountingSource::new(img());
     (Erofs::open_with_policy(src, policy).unwrap(), bytes)
 }
 
@@ -45,7 +55,7 @@ fn a_repeated_read_is_served_from_the_cache() {
             fs.read_at(node, 8192, &mut buf, cx).unwrap();
         }
         assert_eq!(bytes.get(), first, "the cached pcluster was read again");
-        assert_eq!(&buf[..], &PAYLOAD[8192..12288]);
+        assert_eq!(&buf[..], &payload()[8192..12288]);
     });
 }
 
@@ -56,7 +66,7 @@ fn with_no_cache_a_whole_file_read_still_decodes_each_pcluster_once() {
         let root = fs.root();
         let node = fs.lookup(root, "comp.bin", cx).unwrap().unwrap();
         let before = bytes.get();
-        let mut out = vec![0u8; PAYLOAD.len()];
+        let mut out = vec![0u8; payload().len()];
         let mut got = 0;
         // One 4 KiB call after another, as a block-at-a-time reader would.
         while got < out.len() {
@@ -66,12 +76,12 @@ fn with_no_cache_a_whole_file_read_still_decodes_each_pcluster_once() {
             assert!(n > 0);
             got += n;
         }
-        assert_eq!(out, PAYLOAD);
+        assert_eq!(out, payload());
         let spent = bytes.get() - before;
         assert!(
-            spent < 2 * IMG.len() as u64,
+            spent < 2 * img().len() as u64,
             "{spent} source bytes for a {} byte image: pclusters were decoded more than once",
-            IMG.len()
+            img().len()
         );
     });
 }
@@ -82,9 +92,9 @@ fn a_small_cache_still_reads_back_a_big_range_in_one_call() {
         let (mut fs, _) = mount(ReadPolicy::default().with_cache_bytes(4096));
         let root = fs.root();
         let node = fs.lookup(root, "comp.bin", cx).unwrap().unwrap();
-        let mut out = vec![0u8; PAYLOAD.len()];
-        assert_eq!(fs.read_at(node, 0, &mut out, cx).unwrap(), PAYLOAD.len());
-        assert_eq!(out, PAYLOAD);
+        let mut out = vec![0u8; payload().len()];
+        assert_eq!(fs.read_at(node, 0, &mut out, cx).unwrap(), payload().len());
+        assert_eq!(out, payload());
     });
 }
 
@@ -94,7 +104,7 @@ fn the_per_call_decode_budget_stops_a_read() {
         let (mut fs, _) = mount(ReadPolicy::default().with_max_decoded_bytes_per_call(20 * 1024));
         let root = fs.root();
         let node = fs.lookup(root, "comp.bin", cx).unwrap().unwrap();
-        let mut out = vec![0u8; PAYLOAD.len()];
+        let mut out = vec![0u8; payload().len()];
         let err = fs.read_at(node, 0, &mut out, cx).unwrap_err();
         assert!(
             matches!(err, lamfold::FoldError::FileTooLarge { .. }),

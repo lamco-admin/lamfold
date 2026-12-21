@@ -54,3 +54,5 @@ maintenance = { status = "actively-developed" }
 [dev-dependencies]
 # The lz4_zeropad fixture is checked by the SHA-256 of its one file.
 sha2 = { workspace = true }
+# The test fixtures are stored zstd-compressed; tests/support/fixture.rs unpacks them.
+ruzstd = { workspace = true }
