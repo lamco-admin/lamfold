@@ -1,0 +1,49 @@
+#!/bin/sh
+# Seeds the squashfs fuzz targets with small images from a real mksquashfs, one
+# per compressor and layout option. Needs mksquashfs (set MKSQUASHFS to another
+# binary, such as a 4.7 build) and python3. Safe to rerun.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+MKSQUASHFS=${MKSQUASHFS:-mksquashfs}
+work=$(mktemp -d "${TMPDIR:-/var/tmp}/squash-seed.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+python3 - "$work/tree" <<'PY'
+import os, sys
+t = sys.argv[1]
+os.makedirs(t + "/d/e")
+os.makedirs(t + "/many")
+def put(name, data):
+    with open(os.path.join(t, name), "wb") as f:
+        f.write(data)
+put("empty", b"")
+put("small", b"small file\n")
+put("d/two-blocks", bytes(range(256)) * 40)
+put("d/e/tail", b"abc" * 3000)
+with open(t + "/sparse", "wb") as f:
+    f.seek(300000)
+    f.write(b"end")
+for i in range(300):
+    put("many/f%03d" % i, b"x" * (i % 40))
+os.symlink("d/e/tail", t + "/link")
+os.link(t + "/small", t + "/d/again")
+PY
+for target in fuzz_squash_walk fuzz_squash_read; do
+    mkdir -p "$here/corpus/$target"
+done
+build() {
+    name=$1
+    shift
+    "$MKSQUASHFS" "$work/tree" "$work/$name.sqfs" -noappend -no-progress -quiet -nopad "$@" >/dev/null 2>&1 || return 0
+    for target in fuzz_squash_walk fuzz_squash_read; do
+        cp "$work/$name.sqfs" "$here/corpus/$target/mkfs-$name.sqfs"
+    done
+}
+build gzip -b 4096
+build xz -comp xz -b 4096
+build xz-options -comp xz -b 8192 -Xbcj x86
+build zstd -comp zstd -b 4096
+build lz4 -comp lz4 -b 4096
+build lzo -comp lzo -b 4096
+build stored -noI -noD -noF -noX -b 4096
+build nofrag -comp gzip -b 4096 -no-fragments
+build big-blocks -comp gzip -b 131072
