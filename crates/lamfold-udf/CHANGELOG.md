@@ -13,6 +13,10 @@ All notable changes to lamfold-udf are documented here. The format is based on
   ICB and directory entries) go through one checked helper.
 - Inline file data is read without trusting the size the File Entry records, so
   inline bytes shorter than that size can't make a read slice past the end.
+- Every descriptor's tag is checked: Header checksum, CRC and recorded
+  location. A block that only carries the right identifier is refused.
+- Names that are `.`, `..`, empty, undecodable, or contain `/` or NUL aren't
+  listed. One undecodable name no longer fails its whole directory.
 
 ## [0.1.1] - 2026-10-15
 

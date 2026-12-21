@@ -41,8 +41,8 @@ const MAX_VDS_SECTORS: u32 = 64;
 
 #[derive(Clone, Copy)]
 struct Extent {
-    /// Absolute LBA, or `None` for an unrecorded/sparse extent (reads as zeros).
-    lba: Option<u32>,
+    /// Partition block, or `None` for an unrecorded/sparse extent (reads as zeros).
+    lbn: Option<u32>,
     len: u32,
 }
 
@@ -54,6 +54,8 @@ enum FileData {
 
 #[derive(Clone)]
 struct UdfInode {
+    /// Partition block of the File Entry.
+    lbn: u32,
     kind: FileKind,
     size: u64,
     data: FileData,
@@ -65,7 +67,7 @@ pub struct Udf<S: BlockSource> {
     block_size: u32,
     partition_start: u32,
     nodes: Vec<UdfInode>,
-    by_lba: BTreeMap<u32, NodeId>,
+    by_lbn: BTreeMap<u32, NodeId>,
 }
 
 impl<S: BlockSource> Udf<S> {
@@ -79,13 +81,18 @@ impl<S: BlockSource> Udf<S> {
         Ok(b)
     }
 
-    fn intern(&mut self, fe_lba: u32, inode: UdfInode) -> NodeId {
-        if let Some(&id) = self.by_lba.get(&fe_lba) {
+    /// Read partition block `lbn`, which must hold a descriptor.
+    fn read_descriptor(&mut self, lbn: u32) -> Result<Vec<u8>> {
+        self.read_block(address_in_partition(self.partition_start, lbn)?)
+    }
+
+    fn intern(&mut self, fe_lbn: u32, inode: UdfInode) -> NodeId {
+        if let Some(&id) = self.by_lbn.get(&fe_lbn) {
             return id;
         }
         let id = self.nodes.len() as NodeId;
         self.nodes.push(inode);
-        self.by_lba.insert(fe_lba, id);
+        self.by_lbn.insert(fe_lbn, id);
         id
     }
 
@@ -97,18 +104,20 @@ impl<S: BlockSource> Udf<S> {
     }
 
     /// Parse a File Entry (tag 261) or Extended File Entry (tag 266) at
-    /// `fe_lba` into an inode (kind + size + the resolved data location).
-    fn read_fe(&mut self, fe_lba: u32) -> Result<UdfInode> {
-        let buf = self.read_block(fe_lba)?;
+    /// partition block `lbn` into an inode (kind + size + data location).
+    fn read_fe(&mut self, lbn: u32) -> Result<UdfInode> {
+        let buf = self.read_descriptor(lbn)?;
         // The Extended File Entry (ECMA-167 4/14.17), which UDF 2.00 and later
         // write, matches the File Entry up to the information length and adds
         // object size, creation time, a stream directory and a reserved field
         // before the extended-attribute and allocation-descriptor lengths.
-        let (l_ea_at, l_ad_at, ea_start) = match le_u16(&buf, 0)? {
+        let id = le_u16(&buf, 0)?;
+        let (l_ea_at, l_ad_at, ea_start) = match id {
             TAG_FILE_ENTRY => (168, 172, 176usize),
             TAG_EXTENDED_FILE_ENTRY => (208, 212, 216usize),
             _ => return Err(FoldError::Corrupt("udf: expected a File Entry")),
         };
+        verify_tag(&buf, id, lbn)?;
         let file_type = *buf.get(27).ok_or(FoldError::Corrupt("udf: short ICBTag"))?;
         let ad_type = le_u16(&buf, 34)? & 0x7;
         let info_len = le_u64(&buf, 56)?;
@@ -146,6 +155,7 @@ impl<S: BlockSource> Udf<S> {
             }
         };
         Ok(UdfInode {
+            lbn,
             kind,
             size: info_len,
             data,
@@ -181,14 +191,36 @@ impl<S: BlockSource> Udf<S> {
             }
             // short_ad: position @4; long_ad: logical block @4 (partition ref @8).
             let block = u32::from_le_bytes([c[4], c[5], c[6], c[7]]);
-            let lba = if etype == 0 {
-                Some(address_in_partition(self.partition_start, block)?)
-            } else {
-                None
-            };
-            ex.push(Extent { lba, len });
+            let lbn = if etype == 0 { Some(block) } else { None };
+            ex.push(Extent { lbn, len });
         }
         Ok(FileData::Extents(ex))
+    }
+
+    /// The partition block holding byte `offset` of a node's data, which is
+    /// the location a File Identifier starting there records in its tag.
+    fn block_of(&self, inode: &UdfInode, offset: usize) -> Option<u32> {
+        let ex = match &inode.data {
+            FileData::Inline(_) => return Some(inode.lbn),
+            FileData::Extents(ex) => ex,
+        };
+        let mut start = 0u64;
+        for e in ex {
+            let into = offset as u64 - start;
+            if into < u64::from(e.len) {
+                return e
+                    .lbn?
+                    .checked_add((into / u64::from(self.block_size)) as u32);
+            }
+            start += u64::from(e.len);
+        }
+        None
+    }
+
+    /// Byte offset in the source of partition block `lbn`.
+    fn extent_offset(&self, lbn: u32) -> Result<u64> {
+        let block = address_in_partition(self.partition_start, lbn)?;
+        Ok(u64::from(block) * u64::from(self.block_size))
     }
 
     /// Read a whole file/directory's bytes (inline, or by reading its extents),
@@ -204,11 +236,11 @@ impl<S: BlockSource> Udf<S> {
                         break;
                     }
                     let take = core::cmp::min(e.len as usize, total - out.len());
-                    match e.lba {
-                        Some(lba) => {
+                    match e.lbn {
+                        Some(lbn) => {
+                            let at = self.extent_offset(lbn)?;
                             let mut chunk = vec![0u8; take];
-                            self.src
-                                .read_at(u64::from(lba) * u64::from(self.block_size), &mut chunk)?;
+                            self.src.read_at(at, &mut chunk)?;
                             out.extend_from_slice(&chunk);
                         }
                         None => out.resize(out.len() + take, 0),
@@ -240,7 +272,7 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
             block_size: SECTOR as u32,
             partition_start: 0,
             nodes: Vec::new(),
-            by_lba: BTreeMap::new(),
+            by_lbn: BTreeMap::new(),
         };
 
         // Anchor Volume Descriptor Pointer at sector 256 → Main VDS extent.
@@ -250,6 +282,7 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
                 "udf: no Anchor VD Pointer at sector 256",
             ));
         }
+        verify_tag(&avdp, TAG_AVDP, AVDP_SECTOR)?;
         let mvds_len = le_u32(&avdp, 16)?;
         let mvds_loc = le_u32(&avdp, 20)?;
 
@@ -258,10 +291,17 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
         let mut lvd = None; // (logical_block_size, fsd_lb)
         let n_sectors = (mvds_len / SECTOR as u32).min(MAX_VDS_SECTORS);
         for i in 0..n_sectors {
-            let b = me.read_block(mvds_loc + i)?;
+            let at = mvds_loc
+                .checked_add(i)
+                .ok_or(FoldError::Corrupt("udf: block address out of range"))?;
+            let b = me.read_block(at)?;
             match le_u16(&b, 0)? {
-                TAG_PARTITION => partition_start = Some(le_u32(&b, 188)?),
+                TAG_PARTITION => {
+                    verify_tag(&b, TAG_PARTITION, at)?;
+                    partition_start = Some(le_u32(&b, 188)?);
+                }
                 TAG_LOGICAL_VOLUME => {
+                    verify_tag(&b, TAG_LOGICAL_VOLUME, at)?;
                     let lbs = le_u32(&b, 212)?;
                     let fsd_lb = le_u32(&b, 252)?; // LogicalVolumeContentsUse long_ad
                     lvd = Some((lbs, fsd_lb));
@@ -279,14 +319,14 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
         }
 
         // File Set Descriptor → root directory ICB.
-        let fsd = me.read_block(address_in_partition(partition_start, fsd_lb)?)?;
+        let fsd = me.read_descriptor(fsd_lb)?;
         if le_u16(&fsd, 0)? != TAG_FILE_SET {
             return Err(FoldError::Corrupt("udf: no File Set Descriptor"));
         }
+        verify_tag(&fsd, TAG_FILE_SET, fsd_lb)?;
         let root_icb_lb = le_u32(&fsd, 404)?; // Root Directory ICB long_ad
-        let root_fe_lba = address_in_partition(partition_start, root_icb_lb)?;
-        let root = me.read_fe(root_fe_lba)?;
-        me.intern(root_fe_lba, root); // node 0
+        let root = me.read_fe(root_icb_lb)?;
+        me.intern(root_icb_lb, root); // node 0
         Ok(me)
     }
 
@@ -313,12 +353,12 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
             return Err(FoldError::NotDirectory);
         }
         let data = self.read_all(&inode)?;
-        let fids = parse_fids(&data, self.partition_start)?;
+        let fids = parse_fids(&data, |p| self.block_of(&inode, p))?;
         let mut out = Vec::with_capacity(fids.len());
-        for (name, child_fe_lba) in fids {
-            let child = self.read_fe(child_fe_lba)?;
+        for (name, child_lbn) in fids {
+            let child = self.read_fe(child_lbn)?;
             let kind = child.kind;
-            let node = self.intern(child_fe_lba, child);
+            let node = self.intern(child_lbn, child);
             out.push(DirEntry { name, node, kind });
         }
         Ok(out)
@@ -376,11 +416,11 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
                     let intra = (cur - ext_start) as usize;
                     let avail = (e.len as usize).saturating_sub(intra);
                     let take = core::cmp::min(avail, want - produced);
-                    match e.lba {
-                        Some(lba) => self.src.read_at(
-                            u64::from(lba) * u64::from(self.block_size) + intra as u64,
-                            &mut buf[produced..produced + take],
-                        )?,
+                    match e.lbn {
+                        Some(lbn) => {
+                            let at = self.extent_offset(lbn)? + intra as u64;
+                            self.src.read_at(at, &mut buf[produced..produced + take])?;
+                        }
                         None => buf[produced..produced + take].fill(0),
                     }
                     produced += take;
@@ -391,8 +431,6 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
     }
 }
 
-/// Parse File Identifier Descriptors over a directory's data, returning
-/// (name, child File Entry LBA) for each non-parent, non-deleted entry.
 /// Both operands come from the image, so a hostile volume can make the sum wrap.
 fn address_in_partition(partition_start: u32, block: u32) -> Result<u32> {
     partition_start
@@ -400,7 +438,59 @@ fn address_in_partition(partition_start: u32, block: u32) -> Result<u32> {
         .ok_or(FoldError::Corrupt("udf: block address out of range"))
 }
 
-fn parse_fids(data: &[u8], partition_start: u32) -> Result<Vec<(String, u32)>> {
+/// Check a descriptor tag (ECMA-167 3/7.2): identifier, header checksum, the
+/// CRC over the body, and that the descriptor was written for `location`.
+fn verify_tag(d: &[u8], id: u16, location: u32) -> Result<()> {
+    check_header(d, id, location)?;
+    let body = d
+        .get(16..16 + usize::from(le_u16(d, 10)?))
+        .ok_or(FoldError::Corrupt(
+            "udf: descriptor CRC length out of bounds",
+        ))?;
+    if crc16(body) != le_u16(d, 8)? {
+        return Err(FoldError::Corrupt("udf: descriptor CRC mismatch"));
+    }
+    Ok(())
+}
+
+/// The part of [`verify_tag`] that needs only the 16-byte tag.
+fn check_header(d: &[u8], id: u16, location: u32) -> Result<()> {
+    let tag = d
+        .get(..16)
+        .ok_or(FoldError::Corrupt("udf: truncated descriptor tag"))?;
+    let sum = tag
+        .iter()
+        .enumerate()
+        .filter(|&(i, _)| i != 4)
+        .fold(0u8, |a, (_, &b)| a.wrapping_add(b));
+    if le_u16(tag, 0)? != id || tag[4] != sum {
+        return Err(FoldError::Corrupt("udf: descriptor tag checksum mismatch"));
+    }
+    if le_u32(tag, 12)? != location {
+        return Err(FoldError::Corrupt("udf: descriptor tag location mismatch"));
+    }
+    Ok(())
+}
+
+/// CRC-ITU-T (x^16 + x^12 + x^5 + 1, initial value 0), ECMA-167 3/7.2.6.
+fn crc16(data: &[u8]) -> u16 {
+    data.iter().fold(0, |mut crc: u16, &b| {
+        crc ^= u16::from(b) << 8;
+        for _ in 0..8 {
+            let carry = crc & 0x8000 != 0;
+            crc <<= 1;
+            if carry {
+                crc ^= 0x1021;
+            }
+        }
+        crc
+    })
+}
+
+/// Parse File Identifier Descriptors over a directory's data, returning
+/// (name, child File Entry block) for each non-parent, non-deleted entry.
+/// `block_of` says which partition block a byte of that data came from.
+fn parse_fids(data: &[u8], block_of: impl Fn(usize) -> Option<u32>) -> Result<Vec<(String, u32)>> {
     let mut out = Vec::new();
     let mut p = 0;
     while p + 38 <= data.len() {
@@ -409,46 +499,53 @@ fn parse_fids(data: &[u8], partition_start: u32) -> Result<Vec<(String, u32)>> {
         }
         let fc = data[p + 18]; // FileCharacteristics: bit2 deleted, bit3 parent
         let l_fi = data[p + 19] as usize;
-        let icb_lb = le_u32(data, p + 24)?; // ICB long_ad logical block
+        let icb_lbn = le_u32(data, p + 24)?; // ICB long_ad logical block
         let l_iu = le_u16(data, p + 36)? as usize;
         let fi_off = p + 38 + l_iu;
         let fi = data
             .get(fi_off..fi_off + l_fi)
             .ok_or(FoldError::Corrupt("udf: FID name out of bounds"))?;
-        if fc & 0x08 == 0 && fc & 0x04 == 0 {
-            out.push((
-                decode_udf_name(fi)?,
-                address_in_partition(partition_start, icb_lb)?,
-            ));
-        }
+        let location = block_of(p).ok_or(FoldError::Corrupt(
+            "udf: File Identifier outside its directory",
+        ))?;
         let total = (38 + l_iu + l_fi + 3) & !3; // pad to a 4-byte boundary
-        if total == 0 {
-            break;
+                                                 // The CRC may also cover the padding after the name.
+        let described = total.max(16 + usize::from(le_u16(data, p + 10)?));
+        let described = data.get(p..data.len().min(p + described)).unwrap_or(&[]);
+        verify_tag(described, TAG_FID, location)?;
+        if fc & 0x08 == 0 && fc & 0x04 == 0 {
+            if let Some(name) = decode_udf_name(fi).filter(|n| is_file_name(n)) {
+                out.push((name, icb_lbn));
+            }
         }
         p += total;
     }
     Ok(out)
 }
 
+/// A name a directory entry can carry: not a path, and not a traversal.
+fn is_file_name(name: &str) -> bool {
+    !matches!(name, "" | "." | "..") && !name.contains(['/', '\0'])
+}
+
 /// Decode a UDF compressed-unicode `d-string`: a leading compression id selects
-/// 8-bit (Latin-1) or 16-bit (UTF-16BE) characters.
-fn decode_udf_name(fi: &[u8]) -> Result<String> {
+/// 8-bit (Latin-1) or 16-bit (UTF-16BE) characters. `None` if it's neither or
+/// the UTF-16 is broken.
+fn decode_udf_name(fi: &[u8]) -> Option<String> {
     match fi.split_first() {
-        None => Ok(String::new()),
-        Some((8, rest)) => Ok(rest.iter().map(|&b| b as char).collect()),
+        None => Some(String::new()),
+        Some((8, rest)) => Some(rest.iter().map(|&b| b as char).collect()),
         Some((16, rest)) => {
             let units = rest
                 .as_chunks::<2>()
                 .0
                 .iter()
                 .map(|&c| u16::from_be_bytes(c));
-            let mut s = String::new();
-            for ch in char::decode_utf16(units) {
-                s.push(ch.map_err(|_| FoldError::InvalidPath("udf: bad UTF-16 in name"))?);
-            }
-            Ok(s)
+            char::decode_utf16(units)
+                .collect::<core::result::Result<_, _>>()
+                .ok()
         }
-        Some(_) => Err(FoldError::InvalidPath("udf: unknown name compression id")),
+        Some(_) => None,
     }
 }
 
