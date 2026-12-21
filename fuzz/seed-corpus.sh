@@ -80,3 +80,29 @@ for line in open(os.path.join(src, "index.txt")):
         continue
     open(os.path.join(out, name), "wb").write(b"\x00" + image[:512] + bytes.fromhex(root) + image)
 PY
+
+# The erofs read targets take an image, then twelve bytes per read. Seed them from
+# the small fixtures with reads at the start, the middle, the end and across a
+# pcluster boundary, and the policy target with a head that allows everything.
+python3 - "$crates/lamfold-erofs/tests/fixtures" "$here/corpus" <<'PY'
+import glob, os, struct, sys
+fx, out = sys.argv[1:3]
+for t in ("fuzz_erofs_read", "fuzz_erofs_compressed", "fuzz_erofs_policy"):
+    os.makedirs(os.path.join(out, t), exist_ok=True)
+
+
+def op(pick, raw, off, ln):
+    return struct.pack("<BBHIHH", pick, raw, off & 0xFFFF, off >> 16, ln, 0)[:12]
+
+
+ops = b"".join([op(0, 0, 0, 4096), op(1, 0, 5000, 9000), op(0, 0, 70000, 3000), op(2, 0, 0, 65535), op(0, 1, 0xFFFFFFFF, 100)])
+for path in sorted(glob.glob(fx + "/*.erofs")) + [fx + "/erofs.img"]:
+    image = open(path, "rb").read()
+    if len(image) > 150000:
+        continue
+    name = os.path.basename(path)
+    body = struct.pack("<I", len(image)) + image + ops
+    for t in ("fuzz_erofs_read", "fuzz_erofs_compressed"):
+        open(os.path.join(out, t, name), "wb").write(body)
+    open(os.path.join(out, "fuzz_erofs_policy", name), "wb").write(bytes([0x1F]) + bytes([0, 16, 255, 255, 255, 255]) + body)
+PY

@@ -71,3 +71,98 @@ pub fn mount_and_walk<'a, F: FoldFrontend<SliceSource<'a>>>(image: &'a [u8]) {
         }
     }
 }
+
+/// The node and offset of a read, and the bytes it returned (`None` for an error).
+pub type ReadResult = (u64, u64, Option<Vec<u8>>);
+
+/// One read the erofs read targets ask of a mounted volume, from 12 input bytes.
+struct ReadOp {
+    pick: u8,
+    raw_offset: bool,
+    offset: u64,
+    len: u16,
+}
+
+fn read_ops(bytes: &[u8]) -> Vec<ReadOp> {
+    bytes
+        .chunks_exact(12)
+        .take(64)
+        .map(|c| ReadOp {
+            pick: c[0],
+            raw_offset: c[1] & 1 != 0,
+            offset: u64::from_le_bytes([c[2], c[3], c[4], c[5], c[6], c[7], 0, 0]),
+            len: u16::from_le_bytes([c[8], c[9]]),
+        })
+        .collect()
+}
+
+/// Split a fuzz input into an image and the read operations that follow it: a
+/// 4-byte little-endian image length, the image, then 12 bytes per operation.
+pub fn split_image_and_ops(data: &[u8]) -> Option<(&[u8], &[u8])> {
+    let len = usize::try_from(u32::from_le_bytes(data.get(..4)?.try_into().ok()?)).ok()?;
+    let rest = data.get(4..)?;
+    let len = len.min(rest.len());
+    Some(rest.split_at(len))
+}
+
+/// Mount `image` with `policy`, find up to 32 regular files, and run each
+/// operation against one of them. Each result is the node and offset read and the
+/// bytes returned, or `None` for an error, so two policies can be compared. An `Ok` read longer than its buffer
+/// is a bug and panics.
+pub fn erofs_read_results(
+    image: &[u8],
+    ops: &[u8],
+    policy: lamfold_erofs::ReadPolicy,
+) -> Vec<ReadResult> {
+    let mut cache = BlockCache::new(0);
+    let verifier = NoVerifier;
+    let mut cx = SubstrateCtx {
+        cache: &mut cache,
+        verifier: &verifier,
+    };
+    let Ok(mut fs) = lamfold_erofs::Erofs::open_with_policy(SliceSource::new(image), policy)
+    else {
+        return Vec::new();
+    };
+
+    let mut files = Vec::new();
+    let mut queue = VecDeque::from([fs.root()]);
+    let mut seen = HashSet::new();
+    while let Some(node) = queue.pop_front() {
+        if seen.len() >= MAX_NODES || files.len() >= 32 || !seen.insert(node) {
+            continue;
+        }
+        if let Ok(entries) = fs.read_dir(node, &mut cx) {
+            queue.extend(entries.into_iter().take(64).map(|e| e.node));
+        }
+        if let Ok(md) = fs.metadata(node, &mut cx) {
+            if md.kind == FileKind::Regular {
+                files.push((node, md.size));
+            }
+        }
+    }
+    if files.is_empty() {
+        return Vec::new();
+    }
+
+    read_ops(ops)
+        .into_iter()
+        .map(|op| {
+            let (node, size) = files[usize::from(op.pick) % files.len()];
+            let offset = if op.raw_offset {
+                op.offset
+            } else {
+                op.offset % size.saturating_add(1)
+            };
+            let mut buf = vec![0u8; usize::from(op.len)];
+            match fs.read_at(node, offset, &mut buf, &mut cx) {
+                Ok(n) => {
+                    assert!(n <= buf.len(), "read_at returned {n} for a {} byte buffer", buf.len());
+                    buf.truncate(n);
+                    (node, offset, Some(buf))
+                }
+                Err(_) => (node, offset, None),
+            }
+        })
+        .collect()
+}

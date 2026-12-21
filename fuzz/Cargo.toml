@@ -141,3 +141,21 @@ doc = false
 
 [features]
 zrip-backend = ["lamfold/codec-zstd-zrip"]
+
+[[bin]]
+name = "fuzz_erofs_read"
+path = "fuzz_targets/fuzz_erofs_read.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_erofs_compressed"
+path = "fuzz_targets/fuzz_erofs_compressed.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_erofs_policy"
+path = "fuzz_targets/fuzz_erofs_policy.rs"
+test = false
+doc = false
