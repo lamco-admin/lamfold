@@ -14,10 +14,13 @@ struct Entry {
     last: u64,
 }
 
-/// A bounded LRU over decompressed blocks. Eviction is O(n) in the entry count,
-/// which is fine for the small working sets a bootloader/embedded reader holds.
+/// A bounded LRU over decompressed blocks. A lookup, an insert and each
+/// eviction are O(log n) in the entry count.
 pub struct BlockCache {
     entries: BTreeMap<u64, Entry>,
+    /// The key of every entry by when it was last used, so the first is the one
+    /// to evict.
+    by_use: BTreeMap<u64, u64>,
     tick: u64,
     cap_bytes: usize,
     cur_bytes: usize,
@@ -29,6 +32,7 @@ impl BlockCache {
     pub fn new(cap_bytes: usize) -> Self {
         Self {
             entries: BTreeMap::new(),
+            by_use: BTreeMap::new(),
             tick: 0,
             cap_bytes,
             cur_bytes: 0,
@@ -40,6 +44,8 @@ impl BlockCache {
         self.tick = self.tick.wrapping_add(1);
         let tick = self.tick;
         let entry = self.entries.get_mut(&key)?;
+        self.by_use.remove(&entry.last);
+        self.by_use.insert(tick, key);
         entry.last = tick;
         Some(&entry.data)
     }
@@ -52,6 +58,7 @@ impl BlockCache {
             return;
         }
         if let Some(old) = self.entries.remove(&key) {
+            self.by_use.remove(&old.last);
             self.cur_bytes -= old.data.len();
         }
         while self.cur_bytes + data.len() > self.cap_bytes {
@@ -62,6 +69,7 @@ impl BlockCache {
         }
         self.tick = self.tick.wrapping_add(1);
         self.cur_bytes += data.len();
+        self.by_use.insert(self.tick, key);
         self.entries.insert(
             key,
             Entry {
@@ -77,11 +85,7 @@ impl BlockCache {
     }
 
     fn evict_one(&mut self) -> Option<usize> {
-        let victim = self
-            .entries
-            .iter()
-            .min_by_key(|(_, e)| e.last)
-            .map(|(k, _)| *k)?;
+        let (_, victim) = self.by_use.pop_first()?;
         self.entries.remove(&victim).map(|e| e.data.len())
     }
 }
