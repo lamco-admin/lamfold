@@ -6,6 +6,16 @@ All notable changes to lamfold-cpio are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- A file or symlink record no longer replaces a directory that has entries. The
+  kernel's `rmdir` fails on it and the directory stays, so a later archive that
+  names a file or link where a populated directory is can't hide or redirect
+  the tree. An empty directory is still replaced, as before.
+- A directory record on a directory that exists sets its mode, including a
+  directory first made because a child's name implied it. The mode stayed at
+  the first one, or at 0755 for an implied directory.
+
 ### Changed
 
 - A `..` in a record name is the parent directory, stopping at the root, as when

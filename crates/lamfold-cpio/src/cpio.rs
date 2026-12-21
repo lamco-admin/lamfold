@@ -230,12 +230,22 @@ fn insert(
         }
         parents.push(cur);
         cur = child;
-        // An explicit record can fill in a node first implied by a child, and a
-        // directory replaces whatever else was there.
-        if last && (kind != FileKind::Directory || nodes[cur].kind != FileKind::Directory) {
-            nodes[cur].kind = kind;
-            nodes[cur].data = data;
-            nodes[cur].mode = mode;
+        if !last {
+            continue;
+        }
+        // An explicit record can fill in a node first implied by a child. A
+        // directory record on a directory sets its mode and keeps its entries,
+        // and replaces anything else. A file or link replaces what's there,
+        // except a directory with entries: The kernel's `rmdir` fails on it, so
+        // it stays.
+        match (kind, nodes[cur].kind) {
+            (FileKind::Directory, FileKind::Directory) => nodes[cur].mode = mode,
+            (_, FileKind::Directory) if !nodes[cur].children.is_empty() => {}
+            _ => {
+                nodes[cur].kind = kind;
+                nodes[cur].data = data;
+                nodes[cur].mode = mode;
+            }
         }
     }
 }

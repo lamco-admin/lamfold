@@ -13,6 +13,14 @@ kernel Documentation/driver-api/early-userspace/buffer-format.rst). The
 directory-tree construction and the FoldFrontend presentation over the parsed
 records are original Lamco work.
 
+Where Linux's behavior matters (a file or link landing on a directory, duplicate
+records, hard links, a NUL in a name, leading zeros, a compressed first archive),
+it was matched by observation of a running kernel and the public format
+document, not by reading any GPL source. A stock Debian Linux 6.12.122 kernel
+unpacked hand-built initramfs images under QEMU, a small init listed the
+resulting tree, and this crate was written to produce the same tree. No kernel,
+busybox, GNU cpio, dracut, klibc or U-Boot source was opened for it.
+
 Test fixtures are generated with the `cpio` tool (a tool, not a source); the
 on-disk bytes are data, not code.
 
