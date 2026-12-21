@@ -5,8 +5,9 @@
 //! (`inode = (meta_blkaddr << blkszbits) + nid*32`), in a 32-byte compact or
 //! 64-byte extended form; file/dir data in `FLAT_PLAIN` (contiguous at a block
 //! address) or `FLAT_INLINE` (whole blocks at a block address, the final partial
-//! block packed in-line right after the inode). Directory data is an array of
-//! 12-byte dirents followed by their names.
+//! block packed in-line right after the inode), `CHUNK_BASED` (a table of chunk
+//! addresses) or one of the compressed layouts (see `zmap`). Directory data is
+//! an array of 12-byte dirents followed by their names.
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
