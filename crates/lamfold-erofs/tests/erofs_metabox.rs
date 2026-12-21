@@ -18,6 +18,7 @@ use lamfold::{read_path, FoldError, FoldFrontend, NoVerifier, SliceSource, Subst
 use lamfold_erofs::{Erofs, ReadPolicy};
 use sha2::{Digest, Sha256};
 
+#[cfg(any(feature = "lz4", feature = "lzma"))]
 const FRAGMENTS: &str = include_str!("fixtures/fragments.sha256");
 const DEVICES: &str = include_str!("fixtures/devices.sha256");
 const BOX: u64 = 1 << 63;
@@ -55,6 +56,7 @@ fn check_every_file(img: &'static [u8], manifest: &str, blob: Option<&'static [u
     });
 }
 
+#[cfg(feature = "lz4")]
 fn incompat(img: &[u8]) -> u32 {
     u32::from_le_bytes(img[1024 + 80..1024 + 84].try_into().unwrap())
 }

@@ -57,28 +57,45 @@ impl<S: BlockSource> Cramfs<S> {
         }
     }
 
-    /// Inflate a whole file/symlink (per-page zlib) into a fresh buffer.
-    fn read_whole(&mut self, inode: &CrInode) -> Result<Vec<u8>> {
-        let total = checked_full_read_len(inode.size)?;
-        if total == 0 {
-            return Ok(Vec::new());
+    /// Copy the file or symlink data at `off` into `buf` and return how many
+    /// bytes were filled. Only the pages that cover the window are inflated, so
+    /// reading a file in pieces costs what reading it in one call does.
+    ///
+    /// A page that inflates to less than its share of the inode's size ends the
+    /// read at its last byte: Nothing from a later page follows a gap.
+    fn read_pages(&mut self, inode: &CrInode, off: u64, buf: &mut [u8]) -> Result<usize> {
+        let size = checked_full_read_len(inode.size)? as u64;
+        let window = size.saturating_sub(off).min(buf.len() as u64) as usize;
+        if window == 0 {
+            return Ok(0);
         }
-        let nblocks = inode.size.div_ceil(PAGE) as usize;
-        // block index: one u32 end-offset per page
-        let mut idx = vec![0u8; nblocks * 4];
-        self.src.read_at(inode.data_off, &mut idx)?;
-        let ptr = |i: usize| {
-            u32::from_le_bytes([idx[i * 4], idx[i * 4 + 1], idx[i * 4 + 2], idx[i * 4 + 3]]) as u64
+        let first = off / PAGE;
+        let last = (off + window as u64 - 1) / PAGE;
+
+        // Block index: One u32 end-offset per page, and a page starts where the
+        // one before it ends. Only the window's entries are read.
+        let from = first.saturating_sub(1);
+        let mut idx = vec![0u8; (last - from + 1) as usize * 4];
+        self.src.read_at(inode.data_off + from * 4, &mut idx)?;
+        let (entries, _) = idx.as_chunks::<4>();
+        let mut ends = entries.iter().map(|&e| u64::from(u32::from_le_bytes(e)));
+        let mut start = if first == 0 {
+            inode.data_off + inode.size.div_ceil(PAGE) * 4
+        } else {
+            ends.next()
+                .ok_or(FoldError::Corrupt("cramfs: short block index"))?
         };
 
-        let mut out = Vec::with_capacity(total);
-        let mut start = inode.data_off + nblocks as u64 * 4;
-        for i in 0..nblocks {
-            let end = ptr(i);
-            let want = core::cmp::min(PAGE as usize, total - out.len());
+        let mut filled = 0;
+        for (page, end) in (first..=last).zip(ends) {
+            let page_off = page * PAGE;
+            let page_len = (size - page_off).min(PAGE) as usize;
+            let skip = (off + filled as u64 - page_off) as usize;
+            let take = (page_len - skip).min(window - filled);
+            let out = &mut buf[filled..filled + take];
             if end <= start {
                 // a hole: the page is all zeros
-                out.resize(out.len() + want, 0);
+                out.fill(0);
             } else {
                 // `end` is an on-disk pointer: bound the buffer by the image and by
                 // the substrate's block cap before allocating for it.
@@ -87,12 +104,19 @@ impl<S: BlockSource> Cramfs<S> {
                 }
                 let mut comp = vec![0u8; checked_block_len(end - start)?];
                 self.src.read_at(start, &mut comp)?;
-                out.extend_from_slice(&decode(Codec::Zlib, &comp, want)?);
+                let data = decode(Codec::Zlib, &comp, page_len)?;
+                // The inode's size is a claim, so `skip` may lie past the data.
+                let have = data.get(skip..).unwrap_or(&[]);
+                let n = take.min(have.len());
+                out[..n].copy_from_slice(&have[..n]);
+                if data.len() < page_len {
+                    return Ok(filled + n);
+                }
             }
+            filled += take;
             start = end;
         }
-        out.truncate(total);
-        Ok(out)
+        Ok(filled)
     }
 }
 
@@ -192,19 +216,7 @@ impl<S: BlockSource> FoldFrontend<S> for Cramfs<S> {
         if Self::kind(inode.mode) == FileKind::Directory {
             return Err(FoldError::IsDirectory);
         }
-        if off >= inode.size {
-            return Ok(0);
-        }
-        let data = self.read_whole(&inode)?;
-        // The inode's size is a claim: the blocks can decompress to less, so the
-        // offset may lie past the data that's actually there.
-        let tail = usize::try_from(off)
-            .ok()
-            .and_then(|start| data.get(start..))
-            .unwrap_or(&[]);
-        let n = core::cmp::min(buf.len(), tail.len());
-        buf[..n].copy_from_slice(&tail[..n]);
-        Ok(n)
+        self.read_pages(&inode, off, buf)
     }
 
     fn read_link(&mut self, node: NodeId, _cx: &mut SubstrateCtx<'_>) -> Result<Option<Vec<u8>>> {
@@ -212,6 +224,9 @@ impl<S: BlockSource> FoldFrontend<S> for Cramfs<S> {
         if Self::kind(inode.mode) != FileKind::Symlink {
             return Ok(None);
         }
-        Ok(Some(self.read_whole(&inode)?))
+        let mut target = vec![0u8; checked_full_read_len(inode.size)?];
+        let n = self.read_pages(&inode, 0, &mut target)?;
+        target.truncate(n);
+        Ok(Some(target))
     }
 }

@@ -253,6 +253,9 @@ crate keeps its own changelog.
 
 ### Changed
 
+- CI builds every feature but `codec-zstd-zrip` on the minimum Rust, 1.88, and
+  builds and tests that one on stable. The feature needs Rust 1.89, as the
+  README's feature table says.
 - The `lzma-rust2` requirement is `>=0.25.0, <0.28` (was `^0.19.0`, which
   meant 0.19 only), and the lock moves to 0.27.0. 0.25.0 is the first release
   whose sans-I/O decoders take a memory limit. Tested at 0.25.0, 0.26.1 and

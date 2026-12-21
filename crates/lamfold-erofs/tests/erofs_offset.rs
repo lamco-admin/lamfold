@@ -20,8 +20,10 @@ use lamfold::{
 use lamfold_erofs::{Erofs, OffsetSource, ReadPolicy};
 use sha2::{Digest, Sha256};
 
+#[cfg(any(feature = "lz4", feature = "lzma"))]
 const FRAGMENTS: &str = include_str!("fixtures/fragments.sha256");
 const DEVICES: &str = include_str!("fixtures/devices.sha256");
+#[cfg(any(feature = "lz4", feature = "lzma"))]
 const OFFSETS: [usize; 6] = [0, 512, 1000, 4096, 4097, 100_001];
 
 fn with_cx<R>(f: impl FnOnce(&mut SubstrateCtx<'_>) -> R) -> R {
@@ -65,6 +67,7 @@ fn check(fs: &mut Erofs<OffsetSource<SliceSource<'_>>>, manifest: &str, cx: &mut
     }
 }
 
+#[cfg(any(feature = "lz4", feature = "lzma"))]
 fn each_offset(img: &'static [u8], manifest: &str) {
     for off in OFFSETS {
         let big = embed(img, off);

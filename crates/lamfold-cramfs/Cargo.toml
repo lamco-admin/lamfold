@@ -19,6 +19,7 @@ documentation = "https://docs.rs/lamfold-cramfs"
 include = [
     "src/**/*.rs",
     "README.md",
+    "CHANGELOG.md",
     "NOTICE",
     "LICENSE-APACHE",
     "LICENSE-MIT",

@@ -9,13 +9,34 @@
 #[path = "support/fixture.rs"]
 mod fixture;
 
-use lamfold::{read_path, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+#[cfg(any(
+    feature = "deflate",
+    feature = "lz4",
+    feature = "lzma",
+    feature = "zstd"
+))]
+use lamfold::read_path;
+use lamfold::{FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
+#[cfg(any(
+    feature = "deflate",
+    feature = "lz4",
+    feature = "lzma",
+    feature = "zstd"
+))]
 use sha2::{Digest, Sha256};
 
+#[cfg(any(feature = "lz4", feature = "lzma", feature = "zstd"))]
 const SMALL: &str = include_str!("fixtures/blocks.sha256");
+#[cfg(any(feature = "deflate", feature = "lz4", feature = "lzma"))]
 const LARGE: &str = include_str!("fixtures/blocks-large.sha256");
 
+#[cfg(any(
+    feature = "deflate",
+    feature = "lz4",
+    feature = "lzma",
+    feature = "zstd"
+))]
 fn check_every_file(img: &'static [u8], manifest: &str, blkszbits: u8) {
     assert_eq!(img[1024 + 12], blkszbits, "fixture block size");
     let nov = NoVerifier;

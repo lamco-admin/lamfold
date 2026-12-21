@@ -8,6 +8,14 @@
 //! refused at open, failed per file, or (for deduplicated deflate and lzma)
 //! failed per file with a decoder error before this reader handled them.
 
+// Every test here needs a codec.
+#![cfg(any(
+    feature = "deflate",
+    feature = "lz4",
+    feature = "lzma",
+    feature = "zstd"
+))]
+
 #[macro_use]
 #[path = "support/fixture.rs"]
 mod fixture;
@@ -20,13 +28,17 @@ const MAIN: &str = include_str!("fixtures/fragments.sha256");
 #[cfg(feature = "lzma")]
 const PARTIAL: &str = include_str!("fixtures/partial.sha256");
 
+#[cfg(any(feature = "lz4", feature = "lzma"))]
 const INCOMPAT_ZTAILPACKING: u32 = 0x10;
+#[cfg(any(feature = "lz4", feature = "lzma", feature = "zstd"))]
 const INCOMPAT_FRAGMENTS: u32 = 0x20;
 
+#[cfg(any(feature = "lz4", feature = "lzma", feature = "zstd"))]
 fn le32(img: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(img[at..at + 4].try_into().unwrap())
 }
 
+#[cfg(any(feature = "lz4", feature = "lzma", feature = "zstd"))]
 fn le64(img: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(img[at..at + 8].try_into().unwrap())
 }
@@ -56,6 +68,7 @@ fn check_every_file(img: &'static [u8], manifest: &str) {
 }
 
 /// The image really uses the feature, so a passing read means it was handled.
+#[cfg(any(feature = "lz4", feature = "lzma", feature = "zstd"))]
 fn assert_uses(img: &[u8], incompat_bit: u32, packed_inode: bool) {
     assert_ne!(le32(img, 1024 + 80) & incompat_bit, 0, "incompat bit");
     assert_eq!(le64(img, 1024 + 96) != 0, packed_inode, "packed_nid");
