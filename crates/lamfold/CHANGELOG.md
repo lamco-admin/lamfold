@@ -35,6 +35,11 @@ crate keeps its own changelog.
 
 ### Fixed
 
+- An LZ4 legacy stream cut inside a block is `FoldError::Corrupt`, where the
+  blocks before the cut were returned as the whole stream. As a result, data
+  after a stream whose first four bytes read as a possible block size (up to
+  8421520) with less than that following is refused too. A gzip member shorter
+  than 560 KB is such a case.
 - `decode` of xz refuses a stream that holds more than `expected_len`
   (`FoldError::FileTooLarge`) and one that's cut off, where it returned the
   first `expected_len` bytes, or what a cut stream had given, as success. Every

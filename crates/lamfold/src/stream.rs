@@ -345,8 +345,9 @@ fn lz4_legacy_room(compressed: usize, cap_left: usize) -> (usize, bool) {
 
 /// The legacy format is the magic, then blocks of a 4-byte little-endian
 /// compressed size and an LZ4 block, with no end marker: The stream ends where
-/// the next size can't be a block (zero, past the input, or over the bound).
-/// A repeated magic starts another legacy stream, as `lz4 -l` concatenates.
+/// the next size can't be a block (zero or over the bound). A size a block can
+/// have but the input can't fill is a cut stream. A repeated magic starts
+/// another legacy stream, as `lz4 -l` concatenates.
 #[cfg(feature = "codec-lz4")]
 fn lz4_legacy(input: &[u8], max_out: usize) -> Result<(Vec<u8>, usize)> {
     if !input.starts_with(&LZ4_LEGACY_MAGIC) {
@@ -360,8 +361,11 @@ fn lz4_legacy(input: &[u8], max_out: usize) -> Result<(Vec<u8>, usize)> {
             continue;
         }
         let size = u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as usize;
-        if size == 0 || size > LZ4_LEGACY_MAX_COMPRESSED || size > input.len() - pos - 4 {
+        if size == 0 || size > LZ4_LEGACY_MAX_COMPRESSED {
             break;
+        }
+        if size > input.len() - pos - 4 {
+            return Err(FoldError::Corrupt("lz4_legacy_truncated"));
         }
         let block = &input[pos + 4..pos + 4 + size];
         let start = out.len();
