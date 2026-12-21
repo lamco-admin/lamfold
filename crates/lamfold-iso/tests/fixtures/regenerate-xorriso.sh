@@ -42,3 +42,17 @@ xorriso -as mkisofs -quiet -R -o "$FX/et_appended.iso" \
   -append_partition 2 0xef "$WORK/efi.img" \
   -e --interval:appended_partition_2:all:: -no-emul-boot "$E"
 ls -l rr_links.iso et_appended.iso | awk '{print "  " $9 " " $5 " bytes"}'
+
+# rr_deep.iso: Directories below ISO 9660's eight levels, which xorriso
+# relocates to rr_moved and links with CL, PL and RE. One of them is nested
+# inside another relocated one.
+D="$WORK/deep"
+path="$D"
+for i in $(seq 1 17); do path="$path/d$i"; done
+mkdir -p "$path"
+printf 'at the bottom\n' > "$path/bottom.txt"
+printf 'at level eight\n' > "$D/d1/d2/d3/d4/d5/d6/d7/d8/mid.txt"
+chmod 750 "$D/d1/d2/d3/d4/d5/d6/d7/d8"
+chmod 755 "$D"/d1/d2/d3/d4/d5/d6/d7/d8/d9
+rm -f rr_deep.iso
+xorriso -as mkisofs -quiet -R -rr_reloc_dir rr_moved -no-pad -o "$FX/rr_deep.iso" "$D"

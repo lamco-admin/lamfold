@@ -12,6 +12,13 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use lamfold::{FoldError, Result};
+
+/// `NAME_MAX` and `PATH_MAX` on Linux. Records can share continuation areas, so
+/// without a cap a small image yields names far larger than itself.
+const MAX_NAME: usize = 255;
+const MAX_LINK_TARGET: usize = 4096;
+
 /// zisofs (transparent paged-zlib compression) parameters from the `ZF` entry.
 #[derive(Clone, Copy)]
 pub struct Zisofs {
@@ -25,18 +32,35 @@ pub struct Zisofs {
     pub block_size_log2: u8,
 }
 
+/// The `ZF` entry of a compressed file.
+#[derive(Clone, Copy)]
+pub enum Compressed {
+    /// Version 1, paged zlib (`pz`).
+    Zisofs(Zisofs),
+    /// zisofs2, or anything else this reader can't inflate. The file's real
+    /// length, where the entry records it.
+    Unknown { uncompressed_size: Option<u64> },
+}
+
 /// What Rock Ridge adds to a directory entry. All optional — absent fields mean
 /// "fall back to the base ISO9660 value".
 #[derive(Default)]
 pub struct RrInfo {
     /// Real POSIX name from `NM` (overrides the 8.3 base name).
     pub name: Option<String>,
-    /// POSIX `st_mode` from `PX`.
+    /// Permission bits of the POSIX `st_mode` from `PX`, without the type.
     pub mode: Option<u32>,
     /// Symlink target from `SL` (presence ⇒ the entry is a symlink).
     pub symlink_target: Option<Vec<u8>>,
-    /// zisofs compression parameters from `ZF` (presence ⇒ the file is zisofs).
-    pub zisofs: Option<Zisofs>,
+    /// Compression parameters from `ZF` (presence ⇒ the file is compressed).
+    pub compressed: Option<Compressed>,
+    /// `CL`: This record stands for the directory at this block, which was
+    /// moved to keep the tree within eight levels.
+    pub child_link: Option<u32>,
+    /// `PL`, in a moved directory's `..` record: The parent it was moved from.
+    pub parent_link: Option<u32>,
+    /// `RE`: This record is a moved directory, listed where its `CL` is.
+    pub relocated: bool,
 }
 
 /// Detect the SUSP `SP` indicator (only in the root directory's "." record) and
@@ -76,6 +100,7 @@ pub struct RrParser {
     have_sl: bool,
     /// The last `SL` component continues in the next one, without a `/`.
     sl_continues: bool,
+    too_long: Option<&'static str>,
 }
 
 impl RrParser {
@@ -98,28 +123,49 @@ impl RrParser {
                     if !data.is_empty() && data[0] & 0x06 == 0 {
                         self.name.extend_from_slice(&data[1..]);
                         self.have_nm = true;
+                        if self.name.len() > MAX_NAME {
+                            self.too_long = Some("iso: Rock Ridge name over 255 bytes");
+                            return None;
+                        }
                     }
                 }
                 b"PX" => {
                     if data.len() >= 4 {
-                        self.info.mode =
-                            Some(u32::from_le_bytes([data[0], data[1], data[2], data[3]]));
+                        let st_mode = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
+                        self.info.mode = Some(st_mode & 0o7777);
                     }
                 }
                 b"SL" => {
                     self.have_sl = true;
                     if !data.is_empty() {
                         parse_sl_components(&data[1..], &mut self.sl, &mut self.sl_continues);
+                        if self.sl.len() > MAX_LINK_TARGET {
+                            self.too_long = Some("iso: symlink target over 4096 bytes");
+                            return None;
+                        }
                     }
                 }
                 b"ZF" => {
-                    // [algo(2)="pz", header_size/4, block_size_log2, uncompressed_size(4 LE)]
-                    if data.len() >= 8 && &data[0..2] == b"pz" {
-                        self.info.zisofs = Some(Zisofs {
-                            block_size_log2: data[3],
-                            uncompressed_size: u32::from_le_bytes([
-                                data[4], data[5], data[6], data[7],
-                            ]),
+                    // Version 1: [algo(2)="pz", header_size/4, block_size_log2,
+                    // uncompressed_size(4 LE, then 4 BE)]. Version 2 (algo "PZ")
+                    // records the size as one 8-byte LE number.
+                    let version = su[p + 3];
+                    if data.len() >= 8 {
+                        self.info.compressed = Some(if version == 1 && &data[0..2] == b"pz" {
+                            Compressed::Zisofs(Zisofs {
+                                block_size_log2: data[3],
+                                uncompressed_size: u32::from_le_bytes([
+                                    data[4], data[5], data[6], data[7],
+                                ]),
+                            })
+                        } else {
+                            Compressed::Unknown {
+                                uncompressed_size: data
+                                    .get(4..12)
+                                    .filter(|_| version == 2)
+                                    .and_then(|s| s.try_into().ok())
+                                    .map(u64::from_le_bytes),
+                            }
                         });
                     }
                 }
@@ -137,7 +183,10 @@ impl RrParser {
                     }
                 }
                 b"ST" => break,
-                // TF (timestamps), CL/PL/RE (deep-dir relocation): not consumed.
+                b"CL" => self.info.child_link = le_block(data),
+                b"PL" => self.info.parent_link = le_block(data),
+                b"RE" => self.info.relocated = true,
+                // TF (timestamps): not consumed.
                 _ => {}
             }
             p += len;
@@ -145,7 +194,10 @@ impl RrParser {
         next
     }
 
-    pub fn finish(mut self) -> RrInfo {
+    pub fn finish(mut self) -> Result<RrInfo> {
+        if let Some(what) = self.too_long {
+            return Err(FoldError::Corrupt(what));
+        }
         if self.have_nm {
             if let Ok(s) = String::from_utf8(self.name) {
                 if !s.is_empty() {
@@ -156,8 +208,15 @@ impl RrParser {
         if self.have_sl {
             self.info.symlink_target = Some(self.sl);
         }
-        self.info
+        Ok(self.info)
     }
+}
+
+/// The little-endian half of a both-endian block number.
+fn le_block(data: &[u8]) -> Option<u32> {
+    data.get(..4)
+        .and_then(|s| s.try_into().ok())
+        .map(u32::from_le_bytes)
 }
 
 /// Append the path components of an `SL` entry to `out`, separated by `/`.
