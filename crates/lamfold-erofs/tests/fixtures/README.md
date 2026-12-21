@@ -11,6 +11,8 @@ something its bytes don't back, and the tests pin what the reader does about it.
 | Image | Claim | Test |
 | ----- | ----- | ---- |
 | `zstdshort3.erofs` | Three 4096-byte pclusters, the first zstd frame decodes to 1000 bytes | `erofs_hostile_zstd.rs` |
+| `dir500m.erofs` | A root directory of 500 MiB in a 12 KiB image | `erofs_hostile_bounds.rs` |
+| `chunkdir-8192.erofs` | A chunk-based directory whose 8192 chunks all name one real directory block | `erofs_hostile_bounds.rs` |
 | `chunkend.erofs` | A chunk-based file of `u64::MAX` bytes | `erofs_chunk_indexes.rs` |
 
 `lz4_legacy.erofs` and `lz4_dedupe.erofs` are real `mkfs.erofs` 1.8.6 images

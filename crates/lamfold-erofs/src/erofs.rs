@@ -10,12 +10,11 @@
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
 
 use lamfold::{
-    checked_full_read_len, BlockSource, DirEntry, FileKind, FoldError, FoldFrontend, Metadata,
-    NodeId, Result, SubstrateCtx,
+    BlockSource, DirEntry, FileKind, FoldError, FoldFrontend, Metadata, NodeId, Result,
+    SubstrateCtx,
 };
 
 use crate::extent_cache::ExtentCache;
@@ -53,6 +52,19 @@ const CHUNK_48BIT: u16 = 0x0040;
 const CHUNK_FORMAT_ALL: u16 = 0x007f;
 /// A chunk at this block address is a hole: It reads as zeros.
 const NULL_BLKADDR: u32 = u32::MAX;
+/// The most bytes a directory may claim. A directory of this size lists about
+/// five million entries at the format's 12-byte minimum, far more than any real
+/// one (a 60,000-entry directory is 2.5 MB).
+const MAX_DIR_BYTES: u64 = 64 << 20;
+/// The most bytes a symlink target may claim. `PATH_MAX` is 4096; the cap is
+/// the largest block size.
+const MAX_SYMLINK_BYTES: u64 = 64 << 10;
+/// Directory data is read and parsed this many bytes at a time. A multiple of
+/// every block size, so each window holds whole directory blocks.
+const DIR_WINDOW: u64 = 64 << 10;
+/// Parsed inodes kept; the map is cleared when it fills, since a parse is two
+/// small reads.
+const INODE_CACHE_MAX: usize = 16 << 10;
 const COMPRESSED_FULL: u8 = 1;
 // COMPRESSED_COMPACT (3) is the bit-packed `mkfs.erofs` default index.
 const COMPRESSED_COMPACT: u8 = 3;
@@ -154,6 +166,13 @@ impl<S: BlockSource> Erofs<S> {
             0xA000 => FileKind::Symlink,
             _ => FileKind::Other,
         };
+        let inline_off = off
+            .checked_add(inode_size)
+            .and_then(|x| x.checked_add(xattr_size))
+            .ok_or(FoldError::Corrupt("erofs: inode offset overflow"))?;
+        if self.inodes.len() >= INODE_CACHE_MAX {
+            self.inodes.clear();
+        }
         self.inodes.insert(
             nid,
             ErofsInode {
@@ -162,7 +181,7 @@ impl<S: BlockSource> Erofs<S> {
                 mode,
                 layout,
                 raw_blkaddr,
-                inline_off: off + inode_size + xattr_size,
+                inline_off,
                 zgeo: None,
             },
         );
@@ -187,13 +206,19 @@ impl<S: BlockSource> Erofs<S> {
             return Ok(0);
         }
         let end = core::cmp::min(off.saturating_add(buf.len() as u64), size);
+        // `end - off` is at most `buf.len()`, so it fits `usize`.
         let total = (end - off) as usize;
         let bs = self.block_size;
+        let short = || FoldError::Corrupt("erofs: read buffer shorter than its range");
         match layout {
             FLAT_PLAIN => {
+                let out = buf.get_mut(..total).ok_or_else(short)?;
+                if raw_blkaddr == NULL_BLKADDR {
+                    out.fill(0);
+                    return Ok(total);
+                }
                 let base = u64::from(raw_blkaddr) * bs;
-                self.src
-                    .read_at(offset_on_disk(base, off)?, &mut buf[..total])?;
+                self.src.read_at(offset_on_disk(base, off)?, out)?;
                 Ok(total)
             }
             FLAT_INLINE => {
@@ -208,7 +233,8 @@ impl<S: BlockSource> Erofs<S> {
                     };
                     let n = (seg_end - p) as usize;
                     let bo = (p - off) as usize;
-                    self.src.read_at(disk, &mut buf[bo..bo + n])?;
+                    let seg = buf.get_mut(bo..bo.saturating_add(n)).ok_or_else(short)?;
+                    self.src.read_at(disk, seg)?;
                     p = seg_end;
                 }
                 Ok(total)
@@ -429,13 +455,21 @@ impl<S: BlockSource> Erofs<S> {
         self.extents.insert(nid, ext.la, out);
         Ok(())
     }
-    /// Parse the dirents in one directory data block.
-    fn parse_dir_block(block: &[u8], out: &mut Vec<(String, u64, u8)>) -> Result<()> {
+    /// Parse the dirents in one directory data block, adding at most `max`
+    /// entries to `out` in all.
+    fn parse_dir_block(block: &[u8], out: &mut Vec<DirEntry>, max: usize) -> Result<()> {
         if block.len() < 12 {
             return Ok(());
         }
         let first_nameoff = usize::from(le_u16(block, 8)?);
+        // The first name sits right after the dirent array, so its offset is a
+        // whole number of 12-byte dirents inside the block.
+        if first_nameoff % 12 != 0 || first_nameoff > block.len() {
+            return Err(FoldError::Corrupt("erofs: dirent array out of range"));
+        }
         let count = first_nameoff / 12;
+        out.try_reserve(count)
+            .map_err(|_| FoldError::Io("erofs: out of memory"))?;
         for i in 0..count {
             let base = i * 12;
             let nid = le_u64(block, base)?;
@@ -457,7 +491,30 @@ impl<S: BlockSource> Erofs<S> {
             if name.is_empty() || name == b"." || name == b".." {
                 continue;
             }
-            out.push((String::from_utf8_lossy(name).into_owned(), nid, file_type));
+            if out.len() >= max {
+                return Err(FoldError::FileTooLarge {
+                    size: out.len() as u64 + 1,
+                    max: max as u64,
+                });
+            }
+            out.push(DirEntry {
+                name: String::from_utf8_lossy(name).into_owned(),
+                node: nid,
+                kind: ft_kind(file_type),
+            });
+        }
+        Ok(())
+    }
+
+    /// Refuse a claimed data size that can't be real before reading for it: A
+    /// flat file's bytes lie in the image, so a claim beyond the source is
+    /// corrupt, and `cap` bounds what the caller will buffer.
+    fn check_buffered_size(&self, size: u64, layout: u8, cap: u64) -> Result<()> {
+        if size > cap {
+            return Err(FoldError::FileTooLarge { size, max: cap });
+        }
+        if matches!(layout, FLAT_PLAIN | FLAT_INLINE) && size > self.src.len() {
+            return Err(FoldError::Corrupt("erofs: data larger than the image"));
         }
         Ok(())
     }
@@ -557,26 +614,32 @@ impl<S: BlockSource> FoldFrontend<S> for Erofs<S> {
         if inode.kind != FileKind::Directory {
             return Err(FoldError::NotDirectory);
         }
-        let size = checked_full_read_len(inode.size)?;
-        let mut data = vec![0u8; size];
-        self.read_inode_data(dir, 0, &mut data)?;
-
-        let bs = self.block_size as usize;
-        let mut raw = Vec::new();
-        let mut start = 0;
-        while start < data.len() {
-            let block_end = core::cmp::min(start + bs, data.len());
-            Self::parse_dir_block(&data[start..block_end], &mut raw)?;
-            start = block_end;
+        let (size, layout) = (inode.size, inode.layout);
+        // A chunk table can point many chunks at one block, which would make a
+        // small image list a directory of any length. mkfs never writes one.
+        if layout == CHUNK_BASED {
+            return Err(FoldError::Unsupported(
+                "erofs: chunk-based directory not supported",
+            ));
         }
-
-        let mut out = Vec::with_capacity(raw.len());
-        for (name, nid, file_type) in raw {
-            out.push(DirEntry {
-                name,
-                node: nid,
-                kind: ft_kind(file_type),
-            });
+        self.check_buffered_size(size, layout, MAX_DIR_BYTES)?;
+        let bs = usize::try_from(self.block_size)
+            .map_err(|_| FoldError::Corrupt("erofs: block size out of range"))?;
+        let max = self.policy.max_dir_entries;
+        let mut window = Vec::new();
+        zeroed_buffer(&mut window, core::cmp::min(size, DIR_WINDOW))?;
+        let mut out = Vec::new();
+        let mut off = 0u64;
+        while off < size {
+            let want = core::cmp::min(size - off, DIR_WINDOW) as usize;
+            let buf = window
+                .get_mut(..want)
+                .ok_or(FoldError::Corrupt("erofs: directory window"))?;
+            self.read_inode_data(dir, off, buf)?;
+            for block in buf.chunks(bs) {
+                Self::parse_dir_block(block, &mut out, max)?;
+            }
+            off += want as u64;
         }
         Ok(out)
     }
@@ -610,7 +673,8 @@ impl<S: BlockSource> FoldFrontend<S> for Erofs<S> {
         }
         let bs = self.block_size;
         let end = core::cmp::min(off.saturating_add(buf.len() as u64), size);
-        let mut block = vec![0u8; bs as usize];
+        let mut block = Vec::new();
+        zeroed_buffer(&mut block, bs)?;
         let mut produced = 0;
         let mut block_start = (off / bs) * bs;
         while block_start < end {
@@ -647,8 +711,10 @@ impl<S: BlockSource> FoldFrontend<S> for Erofs<S> {
         if inode.kind != FileKind::Symlink {
             return Ok(None);
         }
-        let len = checked_full_read_len(inode.size)?;
-        let mut target = vec![0u8; len];
+        let (size, layout) = (inode.size, inode.layout);
+        self.check_buffered_size(size, layout, MAX_SYMLINK_BYTES)?;
+        let mut target = Vec::new();
+        zeroed_buffer(&mut target, size)?;
         self.read_inode_data(node, 0, &mut target)?;
         Ok(Some(target))
     }

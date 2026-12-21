@@ -15,6 +15,9 @@ pub struct ReadPolicy {
     /// Most bytes one call (`read_at`, `read_dir`, `read_link`) may decode.
     /// A call that needs more fails with `FileTooLarge`.
     pub max_decoded_bytes_per_call: u64,
+    /// Most entries one directory listing may return. A listing beyond it fails
+    /// with `FileTooLarge`.
+    pub max_dir_entries: usize,
 }
 
 /// Default for [`ReadPolicy::cache_bytes`]: 8 MiB, room for several
@@ -22,11 +25,17 @@ pub struct ReadPolicy {
 /// 4 KiB to 1 MiB) and small enough for a UEFI heap.
 pub const DEFAULT_CACHE_BYTES: usize = 8 << 20;
 
+/// Default for [`ReadPolicy::max_dir_entries`]: a million entries. Real
+/// directories are far smaller (a 60,000-entry one is 2.5 MB), and a million
+/// entries already cost tens of MiB of names.
+pub const DEFAULT_MAX_DIR_ENTRIES: usize = 1 << 20;
+
 impl Default for ReadPolicy {
     fn default() -> Self {
         Self {
             cache_bytes: DEFAULT_CACHE_BYTES,
             max_decoded_bytes_per_call: u64::MAX,
+            max_dir_entries: DEFAULT_MAX_DIR_ENTRIES,
         }
     }
 }
@@ -48,6 +57,13 @@ impl ReadPolicy {
     #[must_use]
     pub fn with_max_decoded_bytes_per_call(mut self, bytes: u64) -> Self {
         self.max_decoded_bytes_per_call = bytes;
+        self
+    }
+
+    /// Cap the entries of one directory listing.
+    #[must_use]
+    pub fn with_max_dir_entries(mut self, entries: usize) -> Self {
+        self.max_dir_entries = entries;
         self
     }
 }

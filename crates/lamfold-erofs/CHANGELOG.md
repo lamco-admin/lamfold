@@ -45,6 +45,25 @@ All notable changes to lamfold-erofs are documented here. The format is based on
   `idx * entry size` are checked, and a build with overflow checks panicked on
   the first.
 
+### Security
+
+- **A directory can no longer amplify a small image into gigabytes.** A
+  chunk-based directory whose chunk table points every chunk at one real
+  directory block listed 41 million entries (5 GB resident) from a 536 KB image.
+  Chunk-based directories (mkfs never writes one) are refused with
+  `Unsupported`; a directory's claimed size must fit the image for flat layouts
+  and is held to 64 MiB; a listing is parsed in 64 KiB windows straight into the
+  result; and a listing stops at `ReadPolicy::max_dir_entries` (1,048,576 by
+  default) with `FileTooLarge`. The first dirent offset must be a multiple of 12
+  inside the block.
+- **No allocation is sized from an image claim before a check.** A directory
+  claiming 500 MiB, or a symlink claiming more than 64 KiB, is refused before the
+  buffer exists (a 12,288-byte image made `read_dir` reserve 500 MiB, which
+  aborts under a 300 MiB address-space limit). Buffers are allocated with
+  `try_reserve` and an allocation failure is an `Io` error. A plain file that is
+  one hole (`FLAT_PLAIN` with the null block address) reads as zeros instead of
+  reading past the image. The parsed-inode cache is bounded at 16,384 entries.
+
 ### Added
 
 - **8-byte chunk indexes on a single device.** erofs-utils 1.9 writes them with
