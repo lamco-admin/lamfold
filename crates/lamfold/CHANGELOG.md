@@ -9,6 +9,16 @@ crate keeps its own changelog.
 
 ### Breaking changes
 
+- `resolve`, `read_path`, `read_dir_path` and `metadata_path` follow `..`, in
+  the path and in symlink targets, where they returned
+  `FoldError::InvalidPath("'..' not supported")`. It resolves as on Linux, with
+  the volume root as the limit: `..` at the root stays there, after a link it's
+  the parent of the link's target, and after a non-directory it's
+  `FoldError::NotDirectory`. A caller that relied on `..` being refused has to
+  check its own paths. On-disk `..` entries are never consulted.
+- One resolution is limited to 4096 components, symlink targets included
+  (`InvalidPath("path too long")`), and 1024 levels below the root
+  (`InvalidPath("path too deep")`).
 - `verify` feature: `MerkleVerifier::over` takes the trusted fs-verity digest as
   a fifth argument, `over(data, algorithm, block_log, salt, trusted)`, and
   returns `FoldError::VerifyFailed("fs-verity measurement mismatch")` when the
