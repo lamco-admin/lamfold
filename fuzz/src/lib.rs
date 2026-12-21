@@ -289,8 +289,9 @@ fn erofs_results_at(source: &[u8], offset: u64, ops: &[u8]) -> Option<Vec<ReadRe
 /// attached as patterns. Panics if the two differ.
 pub fn erofs_offset_invariance(image: &[u8], offset: usize, ops: &[u8]) {
     let mut embedded = vec![0xA5u8; offset];
+    // Nothing follows the image: The window runs to the end of the source, so
+    // trailing bytes would be part of one mount and not of the other.
     embedded.extend_from_slice(image);
-    embedded.extend_from_slice(&[0x5A; 64]);
     let here = erofs_results_at(image, 0, ops);
     let there = erofs_results_at(&embedded, offset as u64, ops);
     assert_eq!(
