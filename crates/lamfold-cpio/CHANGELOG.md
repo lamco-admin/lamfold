@@ -8,6 +8,15 @@ All notable changes to lamfold-cpio are documented here. The format is based on
 
 ### Fixed
 
+- `open` caps the tree it builds: 262,144 entries below the root, 524,288
+  records in all, and 32 MiB of names. Past a limit it returns
+  `Unsupported("cpio_too_many_entries")` or `Unsupported("cpio_names_too_large")`
+  where it used to build every node. Each directory a record's name implies is a
+  node with its own map, so an 8.5 KB gzip member of deep names took 929 MB. The
+  limits are far above a real initramfs (Debian 13's has about 6,000 entries)
+  and hold the tree to roughly 120 MB. The input buffer, the node list, the
+  record list, `read_dir` and `read_link` allocate fallibly and report
+  `Io("cpio: out of memory")`.
 - A file or symlink record no longer replaces a directory that has entries. The
   kernel's `rmdir` fails on it and the directory stays, so a later archive that
   names a file or link where a populated directory is can't hide or redirect

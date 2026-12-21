@@ -155,3 +155,68 @@ fn a_directory_record_sets_the_mode_of_an_existing_directory() {
     assert_eq!(metadata(&mut fs, "b").mode, 0o711);
     assert_eq!(read(&mut fs, "/a/x"), b"x");
 }
+
+fn refusal(image: &[u8]) -> FoldError {
+    match open(image) {
+        Ok(_) => panic!("the archive opened"),
+        Err(e) => e,
+    }
+}
+
+/// Each record `{i}/a/a/...` implies a node per component, so a few hundred
+/// kilobytes name more nodes than any real initramfs has. Published 0.1.2 built
+/// a node for each of them, and an 8.5 KB gzip member reached 929 MB.
+#[test]
+fn a_deep_tree_of_too_many_nodes_is_refused() {
+    let tail = "/a".repeat(2000);
+    let records: Vec<_> = (0..600)
+        .map(|i| entry(&format!("{i}{tail}"), FILE, ""))
+        .collect();
+    let image = archive(&records);
+    assert!(image.len() < 4 << 20);
+    match refusal(&image) {
+        FoldError::Unsupported("cpio_too_many_entries") => {}
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Names the tree would keep are bounded in bytes too, since a node's name can
+/// be as long as the kernel's `PATH_MAX`.
+#[test]
+fn names_of_more_than_32_mib_are_refused() {
+    let long = "n".repeat(4000);
+    let records: Vec<_> = (0..9_000)
+        .map(|i| entry(&format!("{i:05}{long}"), FILE, ""))
+        .collect();
+    match refusal(&archive(&records)) {
+        FoldError::Unsupported("cpio_names_too_large") => {}
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The limit is on entries below the root: 2^18 open and one more doesn't.
+#[test]
+fn the_entry_limit_is_exact() {
+    let flat = |count: usize| {
+        let records: Vec<_> = (0..count)
+            .map(|i| entry(&format!("f{i}"), FILE, ""))
+            .collect();
+        archive(&records)
+    };
+    assert!(open(&flat(1 << 18)).is_ok());
+    match refusal(&flat((1 << 18) + 1)) {
+        FoldError::Unsupported("cpio_too_many_entries") => {}
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A tree of a size an initramfs really has opens, so the limit isn't in the way.
+#[test]
+fn a_tree_of_a_hundred_thousand_nodes_opens() {
+    let records: Vec<_> = (0..100_000)
+        .map(|i| entry(&format!("d{}/f{i}", i % 100), FILE, "x"))
+        .collect();
+    let image = archive(&records);
+    let mut fs = open(&image).unwrap();
+    assert_eq!(names(&mut fs, "/d7").len(), 1000);
+}
