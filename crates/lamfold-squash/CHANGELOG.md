@@ -53,8 +53,9 @@ All notable changes to lamfold-squash are documented here. The format is based o
 - A metadata block read through one table could be served to a read through
   another whose end it runs past, so whether that read failed depended on what
   had been read before it and on the cache size.
-- **`Metadata::mode` was always 0.** It's now the file type and permission bits,
-  setuid, setgid and sticky included.
+- **`Metadata::mode` was always 0.** It's now the permission bits, setuid,
+  setgid and sticky included, and nothing else, as in every other lamfold
+  format. `SquashFs::attributes` keeps the file type in its `mode`.
 - **A few bytes could make the reader allocate hundreds of MiB or several GiB,**
   which ends the boot on a UEFI heap. Directory sizes, symlink targets and block
   counts from the image are no longer allocated up front: Listings are walked

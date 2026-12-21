@@ -123,7 +123,7 @@ fn modes_owners_and_times_match_unsquashfs() {
         while let Some((path, node)) = todo.pop() {
             let md = fs.metadata(node, cx).unwrap();
             let a = fs.attributes(node).unwrap();
-            assert_eq!(md.mode, a.mode, "{path}");
+            assert_eq!(md.mode, a.mode & 0o7777, "{path}");
             let target = fs
                 .read_link(node, cx)
                 .unwrap()
@@ -185,7 +185,7 @@ fn a_bad_id_table_pointer_is_an_error() {
             let mut fs = SquashFs::open(SliceSource::new(&img), cx).unwrap();
             let root = fs.root();
             let node = fs.lookup(root, "f", cx).unwrap().unwrap();
-            assert_eq!(fs.metadata(node, cx).unwrap().mode, 0o100_644);
+            assert_eq!(fs.metadata(node, cx).unwrap().mode, 0o644);
             let got = fs.attributes(node);
             assert!(
                 matches!(

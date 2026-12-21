@@ -27,9 +27,9 @@ Spec: `the lamfold design spec` §4.
 | Data blocks (compressed or stored), sparse blocks as zeros, fragment tails | Read |
 | **`read_at` decodes only the blocks it touches**, so a file of any size reads in pieces | Read (0.1.1) |
 | **A lookup reads only the listing and the entry it matches** | Read |
-| Modes, with the file type, in `Metadata::mode`; uid, gid and mtime from `SquashFs::attributes` | Read |
+| Permission bits in `Metadata::mode`; the full `st_mode` with the file type, uid, gid and mtime from `SquashFs::attributes` | Read |
 | xz with any branch filter (x86, ARM, ARM-Thumb, ARM64, PowerPC, IA-64, SPARC, RISC-V) | Read |
-| Hard links as one node; devices, fifos and sockets as `FileKind::Other`, told apart by `mode` | Read |
+| Hard links as one node; devices, fifos and sockets as `FileKind::Other`, told apart by the `mode` from `SquashFs::attributes` | Read |
 | The directory index of a long listing, which `lookup` uses | Read |
 | Extended attributes (`user.`, `trusted.`, `security.`), inline and shared values, from `SquashFs::xattrs` | Read |
 | The export table: A node from its inode number, `SquashFs::node_by_inode_number` | Read |

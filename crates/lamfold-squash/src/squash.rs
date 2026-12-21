@@ -573,7 +573,7 @@ impl<S: BlockSource> FoldFrontend<S> for SquashFs<S> {
         Ok(Metadata {
             kind: inode.class.kind(),
             size: inode.size,
-            mode: inode.head.mode,
+            mode: inode.head.mode & 0o7777,
         })
     }
 
