@@ -68,17 +68,17 @@ fn every_attribute_of_a_mksquashfs_image() {
 /// its xattr index in a different place.
 #[test]
 fn every_extended_inode_type_under_each_compressor() {
-    let images: [&[u8]; 0] = [];
-    let mut images = images.to_vec();
-    #[cfg(feature = "gzip")]
-    images.push(fixture!("features-gzip.sqfs"));
-    #[cfg(feature = "lz4")]
-    images.push(fixture!("features-lz4.sqfs"));
-    #[cfg(feature = "lzo")]
-    images.push(fixture!("features-lzo.sqfs"));
-    #[cfg(feature = "zstd")]
-    images.push(fixture!("features-zstd19.sqfs"));
-    for img in images {
+    let images: &[&[u8]] = &[
+        #[cfg(feature = "gzip")]
+        fixture!("features-gzip.sqfs"),
+        #[cfg(feature = "lz4")]
+        fixture!("features-lz4.sqfs"),
+        #[cfg(feature = "lzo")]
+        fixture!("features-lzo.sqfs"),
+        #[cfg(feature = "zstd")]
+        fixture!("features-zstd19.sqfs"),
+    ];
+    for &img in images {
         let mut fs = SquashFs::open_with_policy(SliceSource::new(img), Default::default()).unwrap();
         let root = fs.root();
         for (name, value) in [

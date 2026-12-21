@@ -19,6 +19,7 @@ fn content() -> Vec<u8> {
 
 /// A one-file image whose data block is `stored`, compressed with compressor
 /// `id`. `options` is the compressor options block, if the image has one.
+#[cfg(any(feature = "xz", feature = "zstd"))]
 fn compressed(id: u16, stored: &[u8], options: Option<(u32, u32)>) -> Vec<u8> {
     let mut img = Image::new();
     if let Some((dictionary, filters)) = options {
