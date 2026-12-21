@@ -28,7 +28,8 @@ metadata here, anchor trust in lamfold's native fs-verity Merkle. Spec:
 | Superblock, compact (32 B) and extended (64 B) inodes, directories, symlinks | Read |
 | `FLAT_PLAIN` and `FLAT_INLINE` data | Read |
 | Compressed files, full (legacy) and compact indexes, big pclusters, LZ4 with and without `LZ4_0PADDING` (`-E legacy-compress`, `-E dedupe`) | Read, with lz4, lzma (custom lc/lp/pb too), deflate and zstd behind their features |
-| Block sizes from 512 bytes to 64 KiB | Read (tested to 4 KiB, the most `mkfs.erofs` writes on a 4 KiB-page host) |
+| Block sizes from 512 bytes to 64 KiB, with the 4-byte compact index that 8 and 16 KiB blocks use and the full index of 32 and 64 KiB | Read (tested against `mkfs.erofs` 1.9.4 built with `MAX_BLOCK_SIZE=65536`) |
+| Block sizes above 64 KiB | Refused at open with `Unsupported` (no oracle builds them, and the format names no limit) |
 | Chunk-based files (`mkfs.erofs --chunksize`) with a 4-byte block map or 8-byte chunk indexes on one device (`-E force-chunk-indexes`), holes as zeros | Read |
 | Compression configs after superblock extension slots | Read (0.1.3) |
 | Composefs images (`mkcomposefs`): Metadata, symlinks and files kept in the image read; a file whose data is in the object store (`overlay.metacopy`) is refused with `Unsupported`, and `Erofs::external_data` returns its `overlay.redirect` | Read, refused per file |

@@ -28,7 +28,10 @@ erofs-utils (https://git.kernel.org/pub/scm/linux/kernel/git/xiang/erofs-utils.g
             the high half of a fragment offset in a full index, the packed inode
             read) follow lib/zmap.c, lib/data.c and lib/fragments.c, and the
             interlaced plain layout follows lib/decompress.c and lib/compress.c
-            (write_uncompressed_block), all at v1.9.4, MIT option. The format caps (1 MiB encoded, 12 MiB decoded
+            (write_uncompressed_block), all at v1.9.4, MIT option. The compact
+            index entry layout for logical clusters above 12 bits (lobits and the
+            2- and 4-byte pack forms) follows lib/zmap.c, and the block size
+            range lib/super.c, same version. The format caps (1 MiB encoded, 12 MiB decoded
             pclusters, 8 MiB LZMA dictionary) come from include/erofs_fs.h.
             Copyright (C) 2017-2021 HUAWEI, Inc. and Alibaba Cloud; MIT.
 

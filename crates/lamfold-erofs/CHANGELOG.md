@@ -27,6 +27,19 @@ All notable changes to lamfold-erofs are documented here. The format is based on
     kernel's rule since CVE-2026-43166.
   - Compressed directories (`--zD`) read as well, since mkfs stores them through
     fragments.
+- **Block sizes of 8, 16, 32 and 64 KiB.** Images built on 16 KiB or 64 KiB page
+  hosts (mkfs defaults to the page size) use them. The 8 and 16 KiB ones use the
+  compact index with four bytes an entry (`COMPACTED_2B` clear), whose entries
+  hold a logical cluster of up to 14 bits; the reader refused it as "compact
+  index with lclusterbits above 12". Entries are now `max(lclusterbits, 12)`
+  value bits and a 2-bit type, as in erofs-utils. 32 and 64 KiB blocks use the
+  full index and read as before. Tested with mkfs.erofs 1.9.4 built with
+  `MAX_BLOCK_SIZE=65536`: 17 combinations of algorithm, `-C`, fragments,
+  ztailpacking, dedupe, inode size and chunk size per block size, 68 images.
+  A block size above 64 KiB (`blkszbits` 17 to 24) is `Unsupported` where it was
+  `Corrupt`, because no oracle can build one and the format names no limit; the
+  kernel only mounts block sizes up to its page size, which doesn't bind a boot
+  reader.
 - Deduplicated (`-E dedupe`) pclusters read for every algorithm. They decode to
   more bytes than a file uses, and the reader insisted on its own length: LZ4 was
   fixed earlier in this release, and deflate, zstd and lzma failed with
@@ -62,6 +75,12 @@ All notable changes to lamfold-erofs are documented here. The format is based on
 
 ### Fixed
 
+- A plain LZ4 volume whose superblock bytes 84 and 85 happen to have bit 1 set
+  opened as an LZMA volume. Without `COMPR_CFGS` those bytes are
+  `lz4_max_distance` (mkfs writes 0xffff for larger blocks), not a bitmap of
+  algorithms, and the reader parsed whatever followed the superblock as an LZMA
+  config and refused the volume at open ("lzma dictionary above the format's
+  8 MiB cap"). The config is only read when the feature says there is one.
 - LZ4 images without `LZ4_0PADDING` read correctly. `mkfs.erofs -E legacy-compress`
   stores each stream from the start of its block with zero padding after it, and
   `-E dedupe` shares a pcluster between files so it decodes to more bytes than a

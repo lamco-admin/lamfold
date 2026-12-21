@@ -26,6 +26,13 @@ use crate::xattr::{find_external_data, ExternalData, InlineXattrs, XattrAreas};
 use crate::zmap::{Extent, Origin, ZGeometry, LC_PLAIN};
 
 const SUPER_OFFSET: u64 = 1024;
+/// Block sizes run from 512 bytes. erofs-utils accepts up to a limit it is built
+/// with (4 KiB unless configured otherwise, 64 KiB is the largest tested here),
+/// and the format names none, so this reader reads every block size it can test
+/// and refuses larger ones, up to the 16 MiB (`blkszbits` 24) past which a
+/// superblock is implausible.
+const MIN_BLKSZBITS: u8 = 9;
+const MAX_BLKSZBITS: u8 = 16;
 const MAGIC: u32 = 0xE0F5_E1E2;
 
 // Superblock fields read at open, as offsets into the 128-byte superblock.
@@ -50,6 +57,10 @@ const LZMA_MAX_DICT_SIZE: u32 = 8 << 20;
 /// `FRAGMENTS`, which shares its bit with `DEDUPE`: A volume that only
 /// deduplicates sets the bit and leaves `packed_nid` zero.
 const INCOMPAT_FRAGMENTS: u32 = 0x0020;
+/// `COMPR_CFGS`, which shares its bit with `BIG_PCLUSTER`: The superblock's
+/// bytes 84 and 85 are a bitmap of algorithms, each with a config after the
+/// superblock. Without it they are `lz4_max_distance`.
+const INCOMPAT_COMPR_CFGS: u32 = 0x0002;
 const INCOMPAT_48BIT: u32 = 0x0080;
 const INCOMPAT_METABOX: u32 = 0x0100;
 const INCOMPAT_KNOWN: u32 = 0x01ff;
@@ -641,8 +652,13 @@ impl<S: BlockSource> Erofs<S> {
             return Err(FoldError::Corrupt("erofs: bad magic"));
         }
         let blkszbits = sb[12];
-        if !(9..=16).contains(&blkszbits) {
+        if !(MIN_BLKSZBITS..=24).contains(&blkszbits) {
             return Err(FoldError::Corrupt("erofs: implausible blkszbits"));
+        }
+        if blkszbits > MAX_BLKSZBITS {
+            return Err(FoldError::Unsupported(
+                "erofs: block size above 64 KiB not supported",
+            ));
         }
         let block_size = 1u64 << blkszbits;
         if le_u32(&sb, SB_FEATURE_COMPAT)? & COMPAT_SB_CHKSUM != 0 {
@@ -677,7 +693,9 @@ impl<S: BlockSource> Erofs<S> {
                 + SB_BASE_SIZE
                 + u64::from(sb[SB_EXTSLOTS]) * SB_EXTSLOT_SIZE,
         };
-        me.parse_lzma_cfg()?;
+        if incompat & INCOMPAT_COMPR_CFGS != 0 {
+            me.parse_lzma_cfg()?;
+        }
         me.parse_inode(root_nid)?;
         Ok(me)
     }

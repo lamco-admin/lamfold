@@ -53,3 +53,15 @@ fn dirblkbits_does_not_change_how_directories_read() {
     let r = list(include_bytes!("fixtures/dirblkbits_set.erofs")).unwrap();
     assert_eq!(r, ["a", "b"]);
 }
+
+/// Superblock bytes 84 and 85 are the bitmap of compression algorithms only
+/// when COMPR_CFGS is set; without it they are `lz4_max_distance`, which mkfs
+/// writes as 0xffff for large blocks, and what follows the superblock isn't a
+/// config. The reader took bit 1 of that distance for LZMA and refused a plain
+/// LZ4 volume at open because the bytes after the superblock read as an 8 MiB
+/// dictionary cap violation.
+#[test]
+fn lz4_max_distance_is_not_a_bitmap_of_algorithms() {
+    let r = list(include_bytes!("fixtures/lz4_distance.erofs")).unwrap();
+    assert_eq!(r, ["a"]);
+}

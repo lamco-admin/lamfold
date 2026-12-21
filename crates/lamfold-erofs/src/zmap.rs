@@ -12,7 +12,9 @@
 //! The index comes in two encodings, both read here one entry (or one pack of
 //! entries) at a time: the full index, one 8-byte record per lcluster, and the
 //! compact index, entries packed into 8-byte (two entries) or 32-byte (sixteen
-//! entries) groups that share one base block address.
+//! entries) groups that share one base block address. The sixteen-entry form
+//! has 14 bits an entry and so holds logical clusters of up to 12 bits; larger
+//! blocks (13 and 14 bits) use the two-entry form for the whole file.
 //!
 //! Format limits, from `erofs_fs.h` in erofs-utils v1.9.4 (SPDX MIT):
 //! `Z_EROFS_PCLUSTER_MAX_SIZE` is 1 MiB of encoded data and
@@ -197,17 +199,16 @@ impl ZGeometry {
                 header_off.checked_add(16)
             }
             LAYOUT_COMPACT => {
-                // Compact entries keep at least 12 value bits (room for a cblkcnt),
-                // so their packing is the same for every lclusterbits up to 12;
-                // above that the packing widens and is refused until validated.
-                if lcbits > 12 {
-                    return Err(FoldError::Unsupported(
-                        "erofs: compact index with lclusterbits above 12",
-                    ));
+                // An entry is `max(lclusterbits, 12)` value bits and a 2-bit type.
+                // The sixteen-per-pack form (COMPACTED_2B) has 14 bits an entry,
+                // so it holds lclusterbits up to 12; the two-per-pack form has
+                // 16, which holds up to 14 and is what mkfs writes above 12.
+                if lcbits > 14 {
+                    return Err(FoldError::Corrupt("erofs: implausible lclusterbits"));
                 }
-                if advise & ADVISE_COMPACTED_2B == 0 {
+                if lcbits > 12 && advise & ADVISE_COMPACTED_2B != 0 {
                     return Err(FoldError::Unsupported(
-                        "erofs: all-4B compact index (COMPACTED_2B clear) not supported",
+                        "erofs: 2-byte compact index with lclusterbits above 12",
                     ));
                 }
                 if (advise & ADVISE_BIG_PCLUSTER_1 == 0) != (advise & ADVISE_BIG_PCLUSTER_2 == 0) {
@@ -366,7 +367,7 @@ impl ZGeometry {
         // An initial run of 4-byte-amortized pairs aligns the 2-byte-amortized
         // packs to 32 bytes; a final 4-byte run takes the remainder.
         let c4i = ((32 - self.index_base % 32) / 4) & 7;
-        let c2b = if c4i < totalidx {
+        let c2b = if self.advise & ADVISE_COMPACTED_2B != 0 && c4i < totalidx {
             (totalidx - c4i) / 16 * 16
         } else {
             0
@@ -400,7 +401,8 @@ impl ZGeometry {
         let next_pack = (pos & !pack_mask).saturating_add(pack_len as u64);
         let encodebits = ((pack_len as u32 - 4) * 8) >> vcnt.ilog2();
 
-        let (lo, ty) = compact_entry(pack, encodebits, i)?;
+        let lobits = self.lcbits.max(12);
+        let (lo, ty) = compact_entry(pack, encodebits, lobits, i)?;
         let ty = u16::from(ty);
         if ty == LC_NONHEAD {
             let mut c = Lcluster {
@@ -413,7 +415,7 @@ impl ZGeometry {
                 next_pack,
             };
             if lookahead {
-                c.delta[1] = compact_lookahead(pack, encodebits, vcnt, i)?;
+                c.delta[1] = compact_lookahead(pack, encodebits, lobits, vcnt, i)?;
             }
             if lo & LI_D0_CBLKCNT != 0 {
                 if self.advise & ADVISE_BIG_PCLUSTER_1 == 0 {
@@ -428,7 +430,7 @@ impl ZGeometry {
             } else {
                 // The last entry of a pack stores delta[1] in place of delta[0], so
                 // delta[0] comes from the entry before it.
-                let (plo, pty) = compact_entry(pack, encodebits, i.saturating_sub(1))?;
+                let (plo, pty) = compact_entry(pack, encodebits, lobits, i.saturating_sub(1))?;
                 let prev = if u16::from(pty) != LC_NONHEAD {
                     0
                 } else if plo & LI_D0_CBLKCNT != 0 {
@@ -448,6 +450,7 @@ impl ZGeometry {
         let nblk = compact_blocks_before(
             pack,
             encodebits,
+            lobits,
             i,
             self.advise & ADVISE_BIG_PCLUSTER_1 != 0,
         )?;
@@ -680,9 +683,9 @@ impl ZGeometry {
 }
 
 /// Entry `i` of a compact pack: its value and its 2-bit type. `encodebits` is
-/// 16 for a pair pack and 14 for a sixteen-entry pack; the value is always the
-/// low 12 bits, followed by the type.
-fn compact_entry(pack: &[u8], encodebits: u32, i: usize) -> Result<(u16, u8)> {
+/// 16 for a pair pack and 14 for a sixteen-entry pack; the value is the low
+/// `lobits` bits, followed by the type.
+fn compact_entry(pack: &[u8], encodebits: u32, lobits: u32, i: usize) -> Result<(u16, u8)> {
     let bit = encodebits as usize * i;
     let byte = bit / 8;
     let word = pack
@@ -691,15 +694,21 @@ fn compact_entry(pack: &[u8], encodebits: u32, i: usize) -> Result<(u16, u8)> {
         .map(u32::from_le_bytes)
         .ok_or(FoldError::Corrupt("erofs: compact entry out of range"))?;
     let v = word >> (bit % 8);
-    Ok(((v & 0x0fff) as u16, ((v >> 12) & 3) as u8))
+    Ok(((v & ((1 << lobits) - 1)) as u16, ((v >> lobits) & 3) as u8))
 }
 
 /// Distance from NONHEAD entry `i` to the next HEAD, counted inside its pack.
-fn compact_lookahead(pack: &[u8], encodebits: u32, vcnt: usize, i: usize) -> Result<u32> {
+fn compact_lookahead(
+    pack: &[u8],
+    encodebits: u32,
+    lobits: u32,
+    vcnt: usize,
+    i: usize,
+) -> Result<u32> {
     let mut d1 = 0u32;
     let mut lo = 0u16;
     for j in i..vcnt {
-        let (l, ty) = compact_entry(pack, encodebits, j)?;
+        let (l, ty) = compact_entry(pack, encodebits, lobits, j)?;
         if u16::from(ty) != LC_NONHEAD {
             return Ok(d1);
         }
@@ -715,13 +724,19 @@ fn compact_lookahead(pack: &[u8], encodebits: u32, vcnt: usize, i: usize) -> Res
 
 /// Blocks the pack's earlier pclusters take, so that `base + result` is the
 /// block address of the HEAD at entry `i`.
-fn compact_blocks_before(pack: &[u8], encodebits: u32, i: usize, big: bool) -> Result<u32> {
+fn compact_blocks_before(
+    pack: &[u8],
+    encodebits: u32,
+    lobits: u32,
+    i: usize,
+    big: bool,
+) -> Result<u32> {
     let mut i = i as i64;
     // Without big pclusters the pack base is one block before the first HEAD's.
     let mut nblk = u32::from(!big);
     while i > 0 {
         i -= 1;
-        let (lo, ty) = compact_entry(pack, encodebits, i as usize)?;
+        let (lo, ty) = compact_entry(pack, encodebits, lobits, i as usize)?;
         let nonhead = u16::from(ty) == LC_NONHEAD;
         if !big {
             if nonhead {
