@@ -1,0 +1,17 @@
+# Fixtures
+
+The images here are test data, not source. `regenerate.sh` rebuilds the ones
+made by `mkfs.erofs` (it needs erofs-utils 1.9 for a few of them). The hostile
+images below are assembled byte by byte by `craft-hostile.py` (run it as
+`CRAFT_OUT=. python3 craft-hostile.py NAME [ARG]`; the zstd frames need the
+`zstd` command line tool). They are sparse, so each is a few blocks of content
+inside zeroes. They are not valid filesystems on purpose. Each one claims
+something its bytes don't back, and the tests pin what the reader does about it.
+
+| Image | Claim | Test |
+| ----- | ----- | ---- |
+| `zstdshort3.erofs` | Three 4096-byte pclusters, the first zstd frame decodes to 1000 bytes | `erofs_hostile_zstd.rs` |
+
+`lz4_legacy.erofs` and `lz4_dedupe.erofs` are real `mkfs.erofs` 1.8.6 images
+(`-E legacy-compress` and `-E dedupe`) of the tree `lz4-nopadding-tree.py` writes;
+`lz4_nopadding.sha256` lists each file's SHA-256, size and path.

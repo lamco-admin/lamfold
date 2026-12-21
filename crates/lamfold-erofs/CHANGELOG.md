@@ -34,6 +34,12 @@ All notable changes to lamfold-erofs are documented here. The format is based on
   walking its sequences, and a partially referenced pcluster contributes its
   first bytes.
 
+- A zstd pcluster that decodes to fewer bytes than its index entry says is an
+  error. It used to shift the bytes of every pcluster after it, and a block read
+  came back `Ok` with the wrong contents. The substrate's frame checks catch a
+  frame that yields more than expected, and the reader now insists on exactly the
+  decoded length for every algorithm.
+
 ### Added
 
 - `ReadPolicy`, with `cache_bytes` (default 8 MiB: the decoded-pcluster cache,
