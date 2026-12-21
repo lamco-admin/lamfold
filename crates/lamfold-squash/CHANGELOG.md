@@ -39,6 +39,9 @@ All notable changes to lamfold-squash are documented here. The format is based o
 
 ### Fixed
 
+- A metadata block read through one table could be served to a read through
+  another whose end it runs past, so whether that read failed depended on what
+  had been read before it and on the cache size.
 - **`Metadata::mode` was always 0.** It's now the file type and permission bits,
   setuid, setgid and sticky included.
 - **A few bytes could make the reader allocate hundreds of MiB or several GiB,**

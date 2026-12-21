@@ -336,3 +336,35 @@ pub fn open_logged(img: &[u8]) -> lamfold::Result<(SquashFs<Recorded<'_>>, ReadL
     };
     with_cx(|cx| SquashFs::open(src, cx)).map(|fs| (fs, log))
 }
+
+/// An image whose last inode block runs one byte past the inode table's claimed
+/// end, and a fragment table that points at that block. Under the root, `g` is a
+/// file whose fragment entry is read from the block, and `x` a file whose inode
+/// is in it.
+pub fn block_past_the_inode_table() -> Vec<u8> {
+    let mut b = Image::new();
+    let data: Vec<u8> = vec![7; 100];
+    let frag = b.fragment(&data);
+    // `x` lands in the second inode block, the last one in the table.
+    let x = (META as u64 + 2) << 16;
+    let g_at = b.next_inode();
+    let g = b.file_inode(10, 0, (frag, 0), &[]);
+    assert_eq!(g, g_at);
+    let (block, offset, size) = b.listing(&[entry("g", g, FILE), entry("x", x, FILE)]);
+    // The directory table is claimed to start a byte early, inside the last
+    // inode block, and the listing's block makes up for it.
+    let root = b.dir_inode((block + 1, offset, size));
+    let used = b.next_inode() as usize;
+    b.inode(&vec![0; META - used]);
+    assert_eq!(b.file(b"y"), x);
+    let mut img = b.finish(root);
+    let field = |img: &[u8], at: usize| u64::from_le_bytes(img[at..at + 8].try_into().unwrap());
+    let directories = field(&img, 72);
+    img[72..80].copy_from_slice(&(directories - 1).to_le_bytes());
+    // The fragment table points at that inode block.
+    let pointers = field(&img, 80) as usize;
+    let last = field(&img, 64) + META as u64 + 2;
+    img[pointers..pointers + 8].copy_from_slice(&last.to_le_bytes());
+
+    img
+}

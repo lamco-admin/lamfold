@@ -9,7 +9,7 @@ mod fixture;
 use lamfold::{FoldFrontend, NodeId, SliceSource};
 use lamfold_squash::{ReadPolicy, SquashFs};
 
-use common::{entry, open, with_cx, Image, BS, DIR, FILE, META};
+use common::{block_past_the_inode_table, entry, open, with_cx, Image, BS, DIR, FILE, META};
 
 #[derive(Clone, Debug)]
 enum Call {
@@ -95,6 +95,14 @@ fn next(state: &mut u64) -> u64 {
 /// Each call's answer from a volume of its own is the answer from a volume that
 /// has made the others, in any order and with any cache.
 fn holds(img: &[u8], what: &str, seed: u64) {
+    if let Err(e) = mount(img, None) {
+        let refused = format!("{e:?}");
+        for cache in [Some(0), Some(usize::MAX)] {
+            let again = mount(img, cache).err().map(|e| format!("{e:?}"));
+            assert_eq!(again.as_deref(), Some(refused.as_str()), "{what}");
+        }
+        return;
+    }
     let calls = calls(img);
     let alone: Vec<String> = calls
         .iter()
@@ -169,11 +177,11 @@ fn check(images: &[(String, Vec<u8>)], mutants: u64) {
     for (k, (name, img)) in images.iter().enumerate() {
         holds(img, name, k as u64 + 1);
         let mut state = 0x9E37_79B9 ^ k as u64;
+        // There's nothing to change past the superblock of a shorter file.
+        let mutants = if img.len() > 96 { mutants } else { 0 };
         for m in 0..mutants {
             let bad = mutate(img, &mut state);
-            if mount(&bad, None).is_ok() {
-                holds(&bad, &format!("{name} mutant {m}"), m);
-            }
+            holds(&bad, &format!("{name} mutant {m}"), m);
         }
     }
 }
@@ -181,6 +189,7 @@ fn check(images: &[(String, Vec<u8>)], mutants: u64) {
 #[test]
 fn hand_built_images() {
     check(&[("hand built".into(), hand_built())], 1500);
+    check(&[("table ends".into(), block_past_the_inode_table())], 300);
 }
 
 #[cfg(all(feature = "gzip", feature = "zstd", feature = "lz4"))]
@@ -205,11 +214,12 @@ fn corpus_images() {
         .unwrap()
         .map(|e| e.unwrap().path())
         .collect();
+    paths.retain(|p| p.is_file());
     paths.sort();
     let mut count = 0;
     for p in paths {
         let img = std::fs::read(&p).unwrap();
-        if img.len() < 64 << 20 {
+        if img.len() < 200 << 20 {
             check(&[(p.display().to_string(), img)], 4);
             count += 1;
         }
