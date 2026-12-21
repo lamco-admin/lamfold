@@ -35,6 +35,17 @@ A superblock that contradicts itself or points outside the file system is
 `mksquashfs` images, including a 600 MiB sparse file larger than lamfold's
 whole-file read cap. `#![forbid(unsafe_code)]`.
 
+## Names and the shape of the tree
+
+A listing that holds `.`, `..`, a name with `/` or NUL, a name over 256 bytes or
+one name twice is `Corrupt`. A name that isn't UTF-8 is shown with U+FFFD in
+place of the bytes that aren't. The directories are held to a tree: Each is
+listed by one entry of one parent, so a volume can't describe a directory loop.
+Symlinks are followed by lamfold's resolver, which stops after 16.
+
+`lookup` stops at the first entry with the name; `read_dir` reads the whole
+listing and is what refuses a duplicate.
+
 ## Memory and limits
 
 Nothing is allocated because an image says how long it is. Blocks are decoded
@@ -49,6 +60,7 @@ when a request first needs them and kept in caches bounded by bytes, and
 | Decoded fragment blocks kept | 4 MiB |
 | Entries in one directory | 1,048,576 |
 | Data blocks in one file | 16,777,216 |
+| Directories walked into | 1,048,576 |
 
 Each cache also keeps the block used last, whatever its cap.
 

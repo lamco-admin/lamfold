@@ -11,7 +11,8 @@ All notable changes to lamfold-squash are documented here. The format is based o
 - `ReadPolicy`, `SquashFs::open_with_policy`, `SquashFs::read_policy` and
   `SquashFs::set_read_policy`: Byte caps for the metadata, data block and
   fragment block caches (1 MiB, 2 MiB and 4 MiB by default), a limit on the
-  entries of one directory (2^20) and on the data blocks of one file (2^24).
+  entries of one directory (2^20), on the data blocks of one file (2^24) and on
+  the directories walked into (2^20).
 
 ### Changed
 
@@ -21,8 +22,8 @@ All notable changes to lamfold-squash are documented here. The format is based o
 - **A lookup walks the directory listing and reads nothing about the other
   entries.** A listing reads no child inode either: Each entry's kind comes from
   the listing.
-- A node id is now the inode reference, and the root's id is no longer 0. Ids
-  stay opaque and stable for a volume.
+- A node id is now made of the inode reference and the entry's type, and the
+  root's id is no longer 0. Ids stay opaque and stable for a volume.
 
 ### Fixed
 
@@ -33,6 +34,13 @@ All notable changes to lamfold-squash are documented here. The format is based o
   is read only as far as a read reaches, and a stored block is no larger than
   the block size.
 - A directory listing had no limit on its entries.
+- **Names are checked.** A listing that holds `.`, `..`, a name with `/` or NUL,
+  a name over 256 bytes or the same name twice is `Corrupt`.
+- **A directory could list itself or an ancestor,** which gave a caller that
+  walks the tree endless paths. Each directory may be listed by one entry of one
+  parent, and an entry's type has to match its inode.
+- A listing shorter than its inode says was returned without its missing
+  entries.
 - **The superblock is checked before anything is read through it.** Only version
   4.0 is mounted (a 3.x image is `Unsupported` by name), the block size must be a
   power of two from 4 KiB to 1 MiB that agrees with `block_log`, `bytes_used`

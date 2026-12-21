@@ -1,9 +1,10 @@
 //! Inodes: What one says, without reading anything it only points to.
 
-use lamfold::{BlockSource, FileKind, FoldError, Result};
+use lamfold::{BlockSource, FoldError, Result};
 
 use crate::decoded::{DecodedBlocks, MetaCursor};
 use crate::fields::{le_u16, le_u32, le_u64};
+use crate::node::Class;
 
 pub(crate) const NO_FRAGMENT: u32 = 0xFFFF_FFFF;
 
@@ -35,7 +36,7 @@ pub(crate) enum Body {
 }
 
 pub(crate) struct Inode {
-    pub(crate) kind: FileKind,
+    pub(crate) class: Class,
     pub(crate) size: u64,
     pub(crate) body: Body,
 }
@@ -48,6 +49,7 @@ pub(crate) fn read_inode<S: BlockSource>(
     let mut head = [0u8; 16];
     blocks.read_metadata(&mut cursor, &mut head)?;
     let itype = le_u16(&head, 0)?;
+    let class = Class::of_type(itype)?;
     let mut b = [0u8; 40];
     let len = match itype {
         1 => 16,
@@ -65,7 +67,7 @@ pub(crate) fn read_inode<S: BlockSource>(
         1 => {
             let size = u32::from(le_u16(&b, 8)?);
             Inode {
-                kind: FileKind::Directory,
+                class,
                 size: u64::from(size),
                 body: Body::Directory {
                     block: le_u32(&b, 0)?,
@@ -77,7 +79,7 @@ pub(crate) fn read_inode<S: BlockSource>(
         8 => {
             let size = le_u32(&b, 4)?;
             Inode {
-                kind: FileKind::Directory,
+                class,
                 size: u64::from(size),
                 body: Body::Directory {
                     block: le_u32(&b, 8)?,
@@ -87,7 +89,7 @@ pub(crate) fn read_inode<S: BlockSource>(
             }
         }
         2 => Inode {
-            kind: FileKind::Regular,
+            class,
             size: u64::from(le_u32(&b, 12)?),
             body: Body::File {
                 blocks_start: u64::from(le_u32(&b, 0)?),
@@ -97,7 +99,7 @@ pub(crate) fn read_inode<S: BlockSource>(
             },
         },
         9 => Inode {
-            kind: FileKind::Regular,
+            class,
             size: le_u64(&b, 8)?,
             body: Body::File {
                 blocks_start: le_u64(&b, 0)?,
@@ -112,7 +114,7 @@ pub(crate) fn read_inode<S: BlockSource>(
                 return Err(FoldError::Corrupt("squashfs: symlink target too long"));
             }
             Inode {
-                kind: FileKind::Symlink,
+                class,
                 size: u64::from(len),
                 body: Body::Symlink {
                     target: cursor,
@@ -121,7 +123,7 @@ pub(crate) fn read_inode<S: BlockSource>(
             }
         }
         _ => Inode {
-            kind: FileKind::Other,
+            class,
             size: 0,
             body: Body::Other,
         },

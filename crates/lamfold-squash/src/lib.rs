@@ -35,12 +35,14 @@ mod decoded;
 mod directory;
 mod fields;
 mod inode;
+mod node;
 mod policy;
 mod squash;
 mod superblock;
+mod tree;
 
 pub use policy::{
-    ReadPolicy, DEFAULT_DATA_CACHE_BYTES, DEFAULT_FRAGMENT_CACHE_BYTES, DEFAULT_MAX_DIR_ENTRIES,
-    DEFAULT_MAX_FILE_BLOCKS, DEFAULT_METADATA_CACHE_BYTES,
+    ReadPolicy, DEFAULT_DATA_CACHE_BYTES, DEFAULT_FRAGMENT_CACHE_BYTES, DEFAULT_MAX_DIRECTORIES,
+    DEFAULT_MAX_DIR_ENTRIES, DEFAULT_MAX_FILE_BLOCKS, DEFAULT_METADATA_CACHE_BYTES,
 };
 pub use squash::SquashFs;

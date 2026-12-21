@@ -166,6 +166,19 @@ impl Image {
         )
     }
 
+    /// The reference the next inode appended will have.
+    pub fn next_inode(&self) -> u64 {
+        let at = self.inodes.len();
+        (u64::from(meta_block(at)) << 16) | (at % META) as u64
+    }
+
+    /// Append listing bytes as given; returns (block, offset).
+    pub fn raw_listing(&mut self, bytes: &[u8]) -> (u32, u16) {
+        let at = self.dirs.len();
+        self.dirs.extend(bytes);
+        (meta_block(at), (at % META) as u16)
+    }
+
     /// An extended directory inode over a listing described by the caller.
     pub fn dir_inode(&mut self, (block, offset, size): (u32, u16, u32)) -> u64 {
         let mut b = Self::header(8);

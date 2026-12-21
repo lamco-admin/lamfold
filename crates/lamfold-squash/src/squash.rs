@@ -5,27 +5,26 @@
 //! uncompressed); file data in `block_size` data blocks plus a shared fragment
 //! for tails. All decompression goes through the shared substrate codec.
 //!
-//! A node id is the inode reference, so nothing is kept per node: Each call
+//! A node id holds the inode reference, so nothing is kept per node: Each call
 //! reads the inode it needs from the metadata cache.
 
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use lamfold::{
-    BlockSource, DirEntry, FileKind, FoldError, FoldFrontend, Metadata, NodeId, Result,
-    SubstrateCtx,
+    BlockSource, DirEntry, FoldError, FoldFrontend, Metadata, NodeId, Result, SubstrateCtx,
 };
 
 use crate::block_map::{BlockMaps, Position};
 use crate::decoded::{DecodedBlocks, Kind, MetaCursor, SIZE_MASK};
-use crate::directory::Listing;
+use crate::directory::{Entry, Listing};
 use crate::fields::{le_u32, le_u64};
 use crate::inode::{read_inode, Body, Inode, NO_FRAGMENT};
+use crate::node::Class;
 use crate::policy::ReadPolicy;
 use crate::superblock::{Superblock, MAGIC, SUPERBLOCK_LEN};
-
-/// An inode reference is a 32-bit block offset and a 16-bit offset in it.
-const REF_BITS: u32 = 48;
+use crate::tree::DirectoryTree;
 
 struct Tables {
     inodes: u64,
@@ -42,6 +41,7 @@ pub struct SquashFs<S: BlockSource> {
     root: u64,
     policy: ReadPolicy,
     maps: BlockMaps,
+    tree: DirectoryTree,
     /// The last fragment table pointer read, as (table index, value).
     fragment_pointer: Option<(u64, u64)>,
 }
@@ -94,9 +94,10 @@ impl<S: BlockSource> SquashFs<S> {
             },
             policy,
             maps: BlockMaps::default(),
+            tree: DirectoryTree::default(),
             fragment_pointer: None,
         };
-        if me.inode(me.root)?.kind != FileKind::Directory {
+        if me.inode_at(me.root)?.class != Class::Directory {
             return Err(FoldError::Corrupt("squashfs: the root is not a directory"));
         }
         Ok(me)
@@ -115,17 +116,57 @@ impl<S: BlockSource> SquashFs<S> {
         self.policy = policy;
     }
 
-    fn inode(&mut self, node: NodeId) -> Result<Inode> {
-        if node >> REF_BITS != 0 {
-            return Err(FoldError::NotFound);
-        }
-        let block = offset_in_image(self.tables.inodes, node >> 16)?;
+    fn inode_at(&mut self, inode_ref: u64) -> Result<Inode> {
+        let block = offset_in_image(self.tables.inodes, inode_ref >> 16)?;
         let cursor = MetaCursor {
             block,
-            offset: (node & 0xFFFF) as usize,
+            offset: (inode_ref & 0xFFFF) as usize,
             end: self.tables.directories,
         };
         read_inode(&mut self.blocks, cursor)
+    }
+
+    fn inode(&mut self, node: NodeId) -> Result<Inode> {
+        let (class, inode_ref) = Class::split(node)?;
+        let inode = self.inode_at(inode_ref)?;
+        if inode.class != class {
+            return Err(FoldError::Corrupt(
+                "squashfs: directory entry type does not match its inode",
+            ));
+        }
+        Ok(inode)
+    }
+
+    /// The id of entry `index` of the directory `dir`, refused if it would make
+    /// the directories anything but a tree.
+    fn child(&mut self, dir: NodeId, index: usize, entry: &Entry) -> Result<NodeId> {
+        if entry.class == Class::Directory {
+            let (_, parent) = Class::split(dir)?;
+            self.tree.enter(
+                self.root,
+                parent,
+                index,
+                entry.inode_ref,
+                self.policy.max_directories,
+            )?;
+        }
+        Ok(entry.class.node(entry.inode_ref))
+    }
+
+    /// Refuse a directory that holds a name twice. Listings are written sorted,
+    /// which shows it by comparing neighbors; one that isn't sorted is read
+    /// again into a set.
+    fn distinct_names(&mut self, mut listing: Listing) -> Result<()> {
+        let mut name = Vec::new();
+        let mut names = BTreeSet::new();
+        let mut seen = 0;
+        while listing.next(&mut self.blocks, &mut name)?.is_some() {
+            self.count_entry(&mut seen)?;
+            if !names.insert(name.clone()) {
+                return Err(FoldError::Corrupt("squashfs: duplicate name in directory"));
+            }
+        }
+        Ok(())
     }
 
     /// The listing of the directory at `dir`.
@@ -209,7 +250,7 @@ impl<S: BlockSource> FoldFrontend<S> for SquashFs<S> {
     }
 
     fn root(&self) -> NodeId {
-        self.root
+        Class::Directory.node(self.root)
     }
 
     fn lookup(
@@ -224,7 +265,7 @@ impl<S: BlockSource> FoldFrontend<S> for SquashFs<S> {
         while let Some(entry) = listing.next(&mut self.blocks, &mut stored)? {
             self.count_entry(&mut seen)?;
             if name_is(&stored, name) {
-                return Ok(Some(entry.inode_ref));
+                return self.child(dir, seen, &entry).map(Some);
             }
         }
         Ok(None)
@@ -232,18 +273,31 @@ impl<S: BlockSource> FoldFrontend<S> for SquashFs<S> {
 
     fn read_dir(&mut self, dir: NodeId, _cx: &mut SubstrateCtx<'_>) -> Result<Vec<DirEntry>> {
         let mut listing = self.listing(dir)?;
+        let start = listing.clone();
         let mut stored = Vec::new();
+        let mut previous = Vec::new();
+        let mut sorted = true;
         let mut seen = 0;
         let mut out = Vec::new();
         while let Some(entry) = listing.next(&mut self.blocks, &mut stored)? {
             self.count_entry(&mut seen)?;
+            if sorted && seen > 1 {
+                if stored == previous {
+                    return Err(FoldError::Corrupt("squashfs: duplicate name in directory"));
+                }
+                sorted = stored > previous;
+            }
+            core::mem::swap(&mut previous, &mut stored);
             out.try_reserve(1)
                 .map_err(|_| FoldError::Io("squashfs: out of memory"))?;
             out.push(DirEntry {
-                name: copy_name(&stored)?,
-                node: entry.inode_ref,
-                kind: entry.kind,
+                name: copy_name(&previous)?,
+                node: self.child(dir, seen, &entry)?,
+                kind: entry.class.kind(),
             });
+        }
+        if !sorted {
+            self.distinct_names(start)?;
         }
         Ok(out)
     }
@@ -251,7 +305,7 @@ impl<S: BlockSource> FoldFrontend<S> for SquashFs<S> {
     fn metadata(&mut self, node: NodeId, _cx: &mut SubstrateCtx<'_>) -> Result<Metadata> {
         let inode = self.inode(node)?;
         Ok(Metadata {
-            kind: inode.kind,
+            kind: inode.class.kind(),
             size: inode.size,
             mode: 0,
         })
@@ -272,7 +326,7 @@ impl<S: BlockSource> FoldFrontend<S> for SquashFs<S> {
             frag_off,
         } = inode.body
         else {
-            return Err(if inode.kind == FileKind::Directory {
+            return Err(if inode.class == Class::Directory {
                 FoldError::IsDirectory
             } else {
                 FoldError::Unsupported("squashfs: read of a non-regular inode")
