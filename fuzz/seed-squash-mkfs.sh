@@ -24,6 +24,9 @@ with open(t + "/sparse", "wb") as f:
     f.write(b"end")
 for i in range(300):
     put("many/f%03d" % i, b"x" * (i % 40))
+os.makedirs(t + "/indexed")
+for i in range(1500):
+    put("indexed/n%05d" % i, b"")
 os.symlink("d/e/tail", t + "/link")
 os.link(t + "/small", t + "/d/again")
 PY
@@ -47,3 +50,6 @@ build lzo -comp lzo -b 4096
 build stored -noI -noD -noF -noX -b 4096
 build nofrag -comp gzip -b 4096 -no-fragments
 build big-blocks -comp gzip -b 131072
+build inodes -b 4096 -noI -noD -noF -noId \
+    -p 'chr c 600 1 2 1 3' -p 'chr x security.a=1' -p 'fifo i 600 3 4 f' \
+    -p 'blk b 600 5 6 8 1' -p 'sock i 600 7 8 s'

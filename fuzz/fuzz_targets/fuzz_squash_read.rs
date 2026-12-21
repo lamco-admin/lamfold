@@ -5,8 +5,10 @@
 
 //! Looks up every listed name in a squashfs volume and reads its files at
 //! offsets the input chooses, once with the default caches and once with none.
-//! The two have to agree on every result, and a lookup has to find the node the
-//! listing gave.
+//! The two have to agree on every result, and in a sorted listing a lookup has
+//! to find the node the listing gave, through the directory index where there is
+//! one. Owners and times are read, and the volume is mounted again behind a few
+//! bytes through `open_at`.
 
 #![no_main]
 
@@ -42,6 +44,19 @@ fuzz_target!(|data: &[u8]| {
         verifier: &NoVerifier,
     };
 
+    let before = usize::from(control[0]) + 1;
+    let mut behind = vec![0x5A; before];
+    behind.extend_from_slice(data);
+    let mut moved = SquashFs::open_at(
+        SliceSource::new(&behind),
+        before as u64,
+        ReadPolicy::default().with_max_dir_entries(4096),
+    )
+    .expect("the offset changed whether the volume opens");
+    let root = moved.root();
+    let listed = moved.read_dir(root, cx);
+    assert_eq!(format!("{listed:?}"), format!("{:?}", a.read_dir(root, cx)));
+
     let mut dirs = vec![a.root()];
     let mut nodes = 0;
     let mut turn = 0usize;
@@ -58,16 +73,31 @@ fuzz_target!(|data: &[u8]| {
             );
             continue;
         };
-        for entry in list {
+        // A lookup through an index rests on the order, so only a sorted listing
+        // promises that it finds every name. Names that aren't UTF-8 are shown
+        // altered, which hides their order.
+        let sorted = list.windows(2).all(|w| w[0].name < w[1].name)
+            && list.iter().all(|e| !e.name.contains('\u{FFFD}'));
+        let step = list.len() / 64 + 1;
+        let first = usize::from(control[1]) % step;
+        for entry in list.into_iter().skip(first).step_by(step) {
             nodes += 1;
             if nodes > MAX_NODES {
                 return;
             }
             // Two names that aren't UTF-8 may be shown alike.
-            if !entry.name.contains('\u{FFFD}') {
-                assert_eq!(a.lookup(dir, &entry.name, cx).unwrap(), Some(entry.node));
-                assert_eq!(b.lookup(dir, &entry.name, cx).unwrap(), Some(entry.node));
+            for name in [entry.name.clone(), format!("{}~", entry.name)] {
+                let found = a.lookup(dir, &name, cx);
+                assert_eq!(
+                    format!("{found:?}"),
+                    format!("{:?}", b.lookup(dir, &name, cx))
+                );
+                if sorted && name == entry.name {
+                    assert_eq!(found.unwrap(), Some(entry.node));
+                }
             }
+            let owner = a.attributes(entry.node);
+            assert_eq!(format!("{owner:?}"), format!("{:?}", b.attributes(entry.node)));
             let md = a.metadata(entry.node, cx);
             assert_eq!(
                 format!("{md:?}"),

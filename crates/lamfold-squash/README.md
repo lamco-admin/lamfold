@@ -124,7 +124,8 @@ cargo test                                   # fixtures, hand-built images, kept
 cargo build --no-default-features            # no_std check
 ```
 
-`tests/squash_regressions.rs` replays the inputs that once broke the reader, from
+`tests/squash_sums.rs` reaches the offset sums that could run past `u64`, two of
+them through a source of `u64::MAX` bytes. `tests/squash_regressions.rs` replays the inputs that once broke the reader, from
 the workspace's `fuzz/regression/fuzz_squash_walk`.
 
 ## Contributing

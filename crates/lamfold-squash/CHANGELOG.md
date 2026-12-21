@@ -19,6 +19,8 @@ All notable changes to lamfold-squash are documented here. The format is based o
   offset of a larger source, as an AppImage's does.
 - Tests against `mksquashfs` images for lz4, lz4hc, lzo, zstd levels, each xz
   branch filter, sparse files, hard links, devices, fifos and sockets.
+- Tests that reach each sum of image-supplied offsets through a superblock that
+  holds up. The inputs first kept for them are refused at the superblock now.
 
 ### Changed
 
