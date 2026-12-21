@@ -11,7 +11,6 @@
 //! adapts to: build the frontend over a `BlockSource`, then read by path here.
 
 use alloc::string::{String, ToString};
-use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::error::{FoldError, Result};
@@ -65,8 +64,19 @@ where
     Ok(node)
 }
 
+/// The most a file's buffer grows by at once, and the most one `read_at` call is
+/// asked for. A multiple of every block size the frontends use.
+const READ_STEP: usize = 1 << 20;
+
 /// Read a whole file by path (symlinks followed), bounded by the substrate read
 /// cap. Errors with [`FoldError::IsDirectory`] if the path is a directory.
+///
+/// The size comes from the image and a hostile one can claim the whole cap while
+/// holding a few kilobytes, so the buffer isn't sized from it: It grows as the
+/// frontend produces bytes (doubling, never past the claim or the cap), and an
+/// allocation that fails is [`FoldError::Io`] rather than an abort. Memory used
+/// is therefore at most twice the bytes the file really yields. A file that ends
+/// before its claimed size returns what it has.
 pub fn read_path<S, F>(fs: &mut F, cx: &mut SubstrateCtx<'_>, path: &str) -> Result<Vec<u8>>
 where
     S: BlockSource,
@@ -78,10 +88,15 @@ where
         return Err(FoldError::IsDirectory);
     }
     let total = checked_full_read_len(md.size)?;
-    let mut out = vec![0u8; total];
-    let mut done = 0;
+    let mut out: Vec<u8> = Vec::new();
+    let mut done = 0usize;
     while done < total {
-        let n = fs.read_at(node, done as u64, &mut out[done..], cx)?;
+        let want = core::cmp::min(total - done, READ_STEP);
+        grow_to(&mut out, done + want, total)?;
+        let window = out
+            .get_mut(done..done + want)
+            .ok_or(FoldError::Corrupt("read_path: buffer window"))?;
+        let n = fs.read_at(node, done as u64, window, cx)?;
         if n == 0 {
             break;
         }
@@ -89,6 +104,18 @@ where
     }
     out.truncate(done);
     Ok(out)
+}
+
+/// Make `out` exactly `len` bytes (zero-filled where it grew), reserving room by
+/// doubling but never beyond `cap`.
+fn grow_to(out: &mut Vec<u8>, len: usize, cap: usize) -> Result<()> {
+    if out.capacity() < len {
+        let target = core::cmp::min(cap, core::cmp::max(len, out.capacity().saturating_mul(2)));
+        out.try_reserve_exact(target - out.len())
+            .map_err(|_| FoldError::Io("read_path: out of memory"))?;
+    }
+    out.resize(len, 0);
+    Ok(())
 }
 
 /// Directory listing by path (symlinks followed).
