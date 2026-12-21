@@ -272,15 +272,60 @@ pub fn microlzma_block_decode_into_with_dict_limit(
     max_dict_bytes: usize,
 ) -> Result<()> {
     let _ = checked_block_len(out.len() as u64)?;
+    let stream = microlzma_as_lzma1(span, 0)?;
+    let window = core::cmp::max(dict_size, out.len() as u32);
+    crate::lzma_decode::lzma_raw_block_into(&stream, props, window, out, max_dict_bytes)
+}
+
+/// A MicroLZMA span as the raw LZMA1 stream the decoder reads: The span's first
+/// byte is the discard slot, and LZMA1 wants a 0x00 there. `pad` zero bytes
+/// follow the span.
+#[cfg(feature = "codec-xz")]
+fn microlzma_as_lzma1(span: &[u8], pad: usize) -> Result<Vec<u8>> {
     let (_, body) = span
         .split_first()
         .ok_or(FoldError::Decompress("erofs microlzma: empty span"))?;
-    // The first byte is the discard slot; LZMA1 wants a 0x00 there.
-    let mut stream = Vec::with_capacity(span.len());
+    let mut stream = Vec::new();
+    stream
+        .try_reserve_exact(span.len() + pad)
+        .map_err(|_| FoldError::Io("erofs microlzma: out of memory"))?;
     stream.push(0x00u8);
     stream.extend_from_slice(body);
+    stream.resize(span.len() + pad, 0);
+    Ok(stream)
+}
+
+/// [`microlzma_block_decode_into_with_dict_limit`] for a stream that decodes to
+/// more than `out` holds: Fills `out` with the first `out.len()` bytes and
+/// returns, without checking where the stream ends. A stream that ends sooner is
+/// [`FoldError::Decompress`]. The window is `max(dict_size, out.len())`, held to
+/// `max_dict_bytes`.
+#[cfg(feature = "codec-xz")]
+pub fn microlzma_block_decode_prefix_into_with_dict_limit(
+    span: &[u8],
+    props: u8,
+    dict_size: u32,
+    out: &mut [u8],
+    max_dict_bytes: usize,
+) -> Result<()> {
+    let _ = checked_block_len(out.len() as u64)?;
+    // The range decoder reads a few bytes ahead of the symbol it is on, so a
+    // stream cut off at the span's end needs some past it for its last symbols;
+    // zeros do, and nothing is decoded from them that the caller asked for.
+    let stream = microlzma_as_lzma1(span, 16)?;
     let window = core::cmp::max(dict_size, out.len() as u32);
-    crate::lzma_decode::lzma_raw_block_into(&stream, props, window, out, max_dict_bytes)
+    crate::lzma_decode::lzma_raw_prefix_into(&stream, props, window, out, max_dict_bytes)
+}
+
+#[cfg(not(feature = "codec-xz"))]
+pub fn microlzma_block_decode_prefix_into_with_dict_limit(
+    _: &[u8],
+    _: u8,
+    _: u32,
+    _: &mut [u8],
+    _: usize,
+) -> Result<()> {
+    Err(FoldError::Unsupported("codec-xz feature disabled"))
 }
 
 #[cfg(not(feature = "codec-xz"))]

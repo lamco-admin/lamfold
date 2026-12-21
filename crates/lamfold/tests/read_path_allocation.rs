@@ -130,13 +130,19 @@ fn the_buffer_follows_the_data_not_the_claim() {
     // and no allocation near the claim.
     let (out, largest) = read(MAX_BOOT_FILE_BYTES, 4096, true);
     assert!(out.is_err());
-    assert!(largest < SMALL, "largest request {largest} for a 4 KiB file");
+    assert!(
+        largest < SMALL,
+        "largest request {largest} for a 4 KiB file"
+    );
 
     // The same claim where the frontend says end-of-file: The short data comes back.
     let (out, largest) = read(MAX_BOOT_FILE_BYTES, 4096, false);
     let out = out.expect("short file reads");
     assert_eq!(out.len(), 4096);
-    assert!(largest < SMALL, "largest request {largest} for a 4 KiB file");
+    assert!(
+        largest < SMALL,
+        "largest request {largest} for a 4 KiB file"
+    );
 
     // Over the cap stays refused before any read.
     let (out, _) = read(MAX_BOOT_FILE_BYTES + 1, 0, false);

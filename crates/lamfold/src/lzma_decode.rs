@@ -37,6 +37,21 @@ impl Decoder {
         }
     }
 
+    /// [`Decoder::process`] for a caller that stops where its buffer ends and
+    /// doesn't treat running out of input as the stream being cut short: With
+    /// `Run` the decoder reports what it could produce, where `Finish` turns
+    /// the missing input into an error.
+    fn process_prefix(
+        &mut self,
+        input: &[u8],
+        output: &mut [u8],
+    ) -> lzma_rust2::Result<StreamResult> {
+        match self {
+            Decoder::Xz(d) => d.process(input, output, Action::Run),
+            Decoder::Lzma(d) => d.process(input, output, Action::Run),
+        }
+    }
+
     /// The error to report for a failed `process`: The dictionary limit if the
     /// decoder had read a header that needs more memory than the limit allows,
     /// else `failed`.
@@ -225,6 +240,50 @@ pub(crate) fn xz_block_into(input: &[u8], out: &mut [u8], max_dict_bytes: usize)
             Status::Ok => return Ok(filled),
         }
     }
+}
+
+/// A raw LZMA1 stream that decodes to more than `out` holds: Fills `out` with
+/// the stream's first bytes and stops there. The stream's size is declared
+/// unknown, so its end isn't checked against `out.len()`, which is what a
+/// partial decode needs (erofs-utils and the kernel do the same for a pcluster
+/// that another file shares and reads only the start of).
+pub(crate) fn lzma_raw_prefix_into(
+    stream: &[u8],
+    props: u8,
+    window: u32,
+    out: &mut [u8],
+    max_dict_bytes: usize,
+) -> Result<()> {
+    check_dict(window, max_dict_bytes)?;
+    let mem_limit_kib = lzma_alone_mem_limit_kib(max_dict_bytes);
+    let dec = LzmaStream::new_with_props(u64::MAX, props, window, None)
+        .map_err(|_| FoldError::Decompress("erofs microlzma: init"))?;
+    let mut dec = Decoder::Lzma(Box::new(dec));
+    let (mut pos, mut filled) = (0, 0);
+    while filled < out.len() {
+        let step = dec
+            .process_prefix(
+                stream.get(pos..).unwrap_or_default(),
+                out.get_mut(filled..).unwrap_or_default(),
+            )
+            .map_err(|_| {
+                dec.failure(
+                    mem_limit_kib,
+                    FoldError::Decompress("erofs microlzma: read"),
+                )
+            })?;
+        pos += step.bytes_consumed;
+        filled += step.bytes_produced;
+        if step.status == Status::StreamEnd
+            || (step.bytes_consumed == 0 && step.bytes_produced == 0)
+        {
+            break;
+        }
+    }
+    if filled != out.len() {
+        return Err(FoldError::Decompress("erofs microlzma: short output"));
+    }
+    Ok(())
 }
 
 /// [`lzma_raw_block`] into the caller's buffer, which must be filled exactly.

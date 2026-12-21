@@ -126,6 +126,13 @@ crate keeps its own changelog.
 
 ### Added
 
+- `microlzma_block_decode_prefix_into_with_dict_limit`: decodes the first
+  `out.len()` bytes of a MicroLZMA stream that holds more, and stops without
+  checking where the stream ends. The `_into` functions insist that the stream
+  decodes to exactly the buffer, which a pcluster that two EROFS files share
+  doesn't (one file takes the start of it), and the end check of the decoder
+  rejected the prefix. The erofs frontend uses it for deduplicated pclusters.
+
 - `DEFAULT_MAX_LZMA_DICT_BYTES` (64 MiB, the dictionary of the highest preset
   of the tools that write these streams) and `decode_stream_with_dict_limit`,
   which takes the dictionary cap as an argument. `decode_stream` keeps its

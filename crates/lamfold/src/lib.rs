@@ -60,7 +60,9 @@ pub use cache::BlockCache;
 pub use codec::{
     decode, decode_into, decode_into_with_dict_limit, decode_with_dict_limit, lz4_block_with_dict,
     lz4_block_with_dict_into, microlzma_block_decode, microlzma_block_decode_into,
-    microlzma_block_decode_into_with_dict_limit, microlzma_block_decode_with_dict_limit, Codec,
+    microlzma_block_decode_into_with_dict_limit,
+    microlzma_block_decode_prefix_into_with_dict_limit, microlzma_block_decode_with_dict_limit,
+    Codec,
 };
 pub use dict_limit::DEFAULT_MAX_LZMA_DICT_BYTES;
 #[cfg(feature = "verify")]
