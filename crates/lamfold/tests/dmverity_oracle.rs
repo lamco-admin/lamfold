@@ -30,15 +30,10 @@ struct Fixture {
 
 impl Fixture {
     fn params(&self) -> DmVerityParams {
-        DmVerityParams {
-            algorithm: self.algorithm,
-            version: self.version,
-            data_block_size: self.data_bs,
-            hash_block_size: self.hash_bs,
-            data_blocks: self.blocks,
-            salt: self.salt.clone(),
-            hash_start: self.hash_start,
-        }
+        DmVerityParams::new(self.algorithm, self.data_bs, self.hash_bs, self.blocks)
+            .with_version(self.version)
+            .with_salt(&self.salt)
+            .with_hash_start(self.hash_start)
     }
 
     fn data(&self) -> Vec<u8> {
@@ -295,10 +290,7 @@ fn a_flipped_bit_in_the_superblock_is_caught_where_it_matters() {
                     DmVeritySource::open(
                         SliceSource::new(&data),
                         SliceSource::new(&bad),
-                        DmVerityParams {
-                            hash_start: f.hash_start,
-                            ..p
-                        },
+                        p.with_hash_start(f.hash_start),
                         f.root,
                     )
                     .and_then(|mut s| s.verify_all())
@@ -320,10 +312,8 @@ fn a_forged_smaller_block_count_verifies_as_a_shorter_device() {
         .find(|f| f.blocks == 3 && f.superblock_offset == Some(0))
         .unwrap();
     let (data, hash) = (f.data(), f.hash_image());
-    let shrunk = DmVerityParams {
-        data_blocks: 2,
-        ..f.params()
-    };
+    let mut shrunk = f.params();
+    shrunk.data_blocks = 2;
     let mut src = DmVeritySource::open(
         SliceSource::new(&data),
         SliceSource::new(&hash),
@@ -456,15 +446,43 @@ fn read_at_edges() {
 }
 
 fn good_params() -> DmVerityParams {
-    DmVerityParams {
-        algorithm: HashAlgorithm::Sha256,
-        version: 1,
-        data_block_size: 4096,
-        hash_block_size: 4096,
-        data_blocks: 1,
-        salt: Vec::new(),
-        hash_start: 0,
-    }
+    DmVerityParams::new(HashAlgorithm::Sha256, 4096, 4096, 1)
+}
+
+/// `good_params` with one thing changed.
+fn params_with(edit: impl FnOnce(&mut DmVerityParams)) -> DmVerityParams {
+    let mut p = good_params();
+    edit(&mut p);
+    p
+}
+
+#[test]
+fn the_constructor_fills_each_field_from_its_own_argument() {
+    let p = DmVerityParams::new(HashAlgorithm::Sha512, 512, 1024, 7);
+    assert_eq!(p.algorithm, HashAlgorithm::Sha512);
+    assert_eq!(p.version, 1);
+    assert_eq!(p.data_block_size, 512);
+    assert_eq!(p.hash_block_size, 1024);
+    assert_eq!(p.data_blocks, 7);
+    assert!(p.salt.is_empty());
+    assert_eq!(p.hash_start, 0);
+
+    let changed = p
+        .clone()
+        .with_version(0)
+        .with_salt(b"salt")
+        .with_hash_start(9);
+    assert_eq!(changed.version, 0);
+    assert_eq!(changed.salt, b"salt");
+    assert_eq!(changed.hash_start, 9);
+    assert_eq!(changed.data_blocks, p.data_blocks);
+}
+
+#[test]
+fn the_constructor_matches_what_a_superblock_parses_to() {
+    let parsed = DmVerityParams::parse_superblock(&superblock(|_| {}), 0).unwrap();
+    let built = DmVerityParams::new(HashAlgorithm::Sha256, 4096, 4096, 7).with_hash_start(1);
+    assert_eq!(parsed, built);
 }
 
 fn open_empty(p: DmVerityParams, root: VerityDigest) -> Result<(), FoldError> {
@@ -490,14 +508,8 @@ fn bad_parameters_are_errors_not_panics() {
         u32::MAX,
     ] {
         for p in [
-            DmVerityParams {
-                data_block_size: bs,
-                ..good_params()
-            },
-            DmVerityParams {
-                hash_block_size: bs,
-                ..good_params()
-            },
+            params_with(|p| p.data_block_size = bs),
+            params_with(|p| p.hash_block_size = bs),
         ] {
             assert!(
                 matches!(open_empty(p, root), Err(FoldError::Unsupported(_))),
@@ -506,51 +518,21 @@ fn bad_parameters_are_errors_not_panics() {
         }
     }
     for bs in [512u32, 1024, 2048, 8192, 16384, 32768, 65536] {
-        open_empty(
-            DmVerityParams {
-                data_block_size: bs,
-                ..good_params()
-            },
-            root,
-        )
-        .unwrap();
-        open_empty(
-            DmVerityParams {
-                hash_block_size: bs,
-                ..good_params()
-            },
-            root,
-        )
-        .unwrap();
+        open_empty(params_with(|p| p.data_block_size = bs), root).unwrap();
+        open_empty(params_with(|p| p.hash_block_size = bs), root).unwrap();
     }
-    let long_salt = DmVerityParams {
-        salt: vec![1; 257],
-        ..good_params()
-    };
+    let long_salt = good_params().with_salt(&[1; 257]);
     assert!(matches!(
         open_empty(long_salt, root),
         Err(FoldError::Unsupported(_))
     ));
-    open_empty(
-        DmVerityParams {
-            salt: vec![1; 256],
-            ..good_params()
-        },
-        root,
-    )
-    .unwrap();
-    let version = DmVerityParams {
-        version: 2,
-        ..good_params()
-    };
+    open_empty(good_params().with_salt(&[1; 256]), root).unwrap();
+    let version = good_params().with_version(2);
     assert!(matches!(
         open_empty(version, root),
         Err(FoldError::Unsupported(_))
     ));
-    let none = DmVerityParams {
-        data_blocks: 0,
-        ..good_params()
-    };
+    let none = params_with(|p| p.data_blocks = 0);
     assert!(matches!(open_empty(none, root), Err(FoldError::Corrupt(_))));
     let other = VerityDigest::new(HashAlgorithm::Sha512, &[0u8; 64]).unwrap();
     assert!(matches!(
@@ -563,24 +545,17 @@ fn bad_parameters_are_errors_not_panics() {
 fn absurd_geometry_is_refused_without_work() {
     let root = VerityDigest::new(HashAlgorithm::Sha512, &[0u8; 64]).unwrap();
     for blocks in [1u64 << 40, 1 << 62, 1 << 63, u64::MAX - 1, u64::MAX] {
-        let p = DmVerityParams {
-            algorithm: HashAlgorithm::Sha512,
-            data_blocks: blocks,
-            data_block_size: 512,
-            hash_block_size: 512,
-            ..good_params()
-        };
+        let p = DmVerityParams::new(HashAlgorithm::Sha512, 512, 512, blocks);
         assert!(
             matches!(open_empty(p, root), Err(FoldError::Corrupt(_))),
             "{blocks}"
         );
     }
     for start in [u64::MAX, u64::MAX / 512, 1 << 60] {
-        let p = DmVerityParams {
-            hash_start: start,
-            data_blocks: 2,
-            ..good_params()
-        };
+        let p = params_with(|p| {
+            p.hash_start = start;
+            p.data_blocks = 2;
+        });
         let root = VerityDigest::new(HashAlgorithm::Sha256, &[0u8; 32]).unwrap();
         assert!(
             matches!(open_empty(p, root), Err(FoldError::Corrupt(_))),

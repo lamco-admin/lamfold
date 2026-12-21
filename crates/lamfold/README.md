@@ -170,7 +170,8 @@ panic or a silently cut block. `lz4_block_with_dict_into` and
   data of a dm-verity device. Every read is checked against the hash tree on
   `hash`, up to `root`, the root hash **you** supply and trust. Parameters come
   from the kernel table's fields or from the `veritysetup` superblock
-  (`DmVerityParams::from_superblock`). Version 1 and 0 formats, SHA-256 and
+  (`DmVerityParams::from_superblock`), or are built with `DmVerityParams::new`
+  and its `with_` methods. Version 1 and 0 formats, SHA-256 and
   SHA-512 (any other algorithm is `FoldError::Unsupported`), 512-byte to 64 KiB
   blocks (its own range, apart from fs-verity's 1 KiB floor). Memory is one data
   block plus one hash block per tree level. The root hash covers the contents

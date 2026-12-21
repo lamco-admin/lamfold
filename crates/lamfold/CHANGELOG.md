@@ -208,6 +208,8 @@ crate keeps its own changelog.
   to a root hash the caller supplies and trusts. `DmVerityParams` takes the
   kernel table's parameters or reads the `veritysetup` superblock
   (`DmVerityParams::from_superblock`, the `"verity\0\0"` header at any offset).
+  `DmVerityParams` is `#[non_exhaustive]`: Build it with `DmVerityParams::new`
+  and `with_version`, `with_salt` and `with_hash_start`, not a struct literal.
   Version 1 (salt prepended) and version 0 (salt appended) are supported;
   SHA-256 and SHA-512 are, and any other algorithm in a superblock is
   `FoldError::Unsupported`. Block sizes run from 512 bytes to 64 KiB

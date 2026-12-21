@@ -68,7 +68,37 @@ const SUPERBLOCK_SIGNATURE: &[u8; 8] = b"verity\0\0";
 /// The parameters of a dm-verity device: what the kernel's table line carries,
 /// or what the superblock records. Every field is checked when the reader is
 /// opened, so a hostile superblock or a wrong table can only produce an error.
+///
+/// The struct is `#[non_exhaustive]`, so a later parameter of the format isn't
+/// a breaking change. Outside this crate, build it with
+/// [`new`](Self::new) and the `with_` methods, or read it from a superblock:
+///
+/// ```
+/// use lamfold::{DmVerityParams, HashAlgorithm};
+///
+/// let params = DmVerityParams::new(HashAlgorithm::Sha256, 4096, 4096, 32768)
+///     .with_salt(&[0x5a; 32])
+///     .with_hash_start(1);
+/// assert_eq!(params.version, 1);
+/// ```
+///
+/// A struct literal doesn't compile:
+///
+/// ```compile_fail,E0639
+/// use lamfold::{DmVerityParams, HashAlgorithm};
+///
+/// let params = DmVerityParams {
+///     algorithm: HashAlgorithm::Sha256,
+///     version: 1,
+///     data_block_size: 4096,
+///     hash_block_size: 4096,
+///     data_blocks: 1,
+///     salt: Vec::new(),
+///     hash_start: 0,
+/// };
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DmVerityParams {
     /// The hash algorithm (`alg` in the table).
     pub algorithm: HashAlgorithm,
@@ -91,6 +121,49 @@ pub struct DmVerityParams {
 }
 
 impl DmVerityParams {
+    /// The parameters of a version 1 device with no salt, whose tree starts at
+    /// hash block 0 (a hash device without a superblock). Change what differs
+    /// with the `with_` methods. Nothing is checked here:
+    /// [`DmVeritySource::open`] checks every field.
+    #[must_use]
+    pub fn new(
+        algorithm: HashAlgorithm,
+        data_block_size: u32,
+        hash_block_size: u32,
+        data_blocks: u64,
+    ) -> Self {
+        Self {
+            algorithm,
+            version: 1,
+            data_block_size,
+            hash_block_size,
+            data_blocks,
+            salt: Vec::new(),
+            hash_start: 0,
+        }
+    }
+
+    /// Set the on-disk format, [`version`](Self::version).
+    #[must_use]
+    pub fn with_version(mut self, version: u8) -> Self {
+        self.version = version;
+        self
+    }
+
+    /// Set the salt, [`salt`](Self::salt).
+    #[must_use]
+    pub fn with_salt(mut self, salt: &[u8]) -> Self {
+        self.salt = salt.to_vec();
+        self
+    }
+
+    /// Set where the tree starts, [`hash_start`](Self::hash_start).
+    #[must_use]
+    pub fn with_hash_start(mut self, hash_start: u64) -> Self {
+        self.hash_start = hash_start;
+        self
+    }
+
     /// Read the superblock at byte `superblock_offset` of `hash_source` (the
     /// offset is 0 unless `veritysetup --hash-offset` placed it elsewhere) and
     /// return the parameters it records. The hash area starts at the first hash

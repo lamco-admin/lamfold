@@ -104,15 +104,15 @@ fn built(data: &[u8]) {
         return;
     };
     let algorithm = if head[0] & 1 == 1 { HashAlgorithm::Sha512 } else { HashAlgorithm::Sha256 };
-    let p = DmVerityParams {
+    let salt: Vec<u8> = rest.iter().take(usize::from(head[4]) % 40).copied().collect();
+    let p = DmVerityParams::new(
         algorithm,
-        version: (head[0] >> 1) & 1,
-        data_block_size: 512 << (head[1] % 4),
-        hash_block_size: 512 << (head[2] % 4),
-        data_blocks: u64::from(head[3] % 40) + 1,
-        salt: rest.iter().take(usize::from(head[4]) % 40).copied().collect(),
-        hash_start: 0,
-    };
+        512 << (head[1] % 4),
+        512 << (head[2] % 4),
+        u64::from(head[3] % 40) + 1,
+    )
+    .with_version((head[0] >> 1) & 1)
+    .with_salt(&salt);
     let salt_len = p.salt.len();
     let tamper = u32::from(u16::from_le_bytes([head[5], head[6]]));
     let seed = rest.get(salt_len..).unwrap_or_default();
