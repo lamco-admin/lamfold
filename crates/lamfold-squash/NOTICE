@@ -92,7 +92,6 @@ Permissive implementations consulted ONLY as architecture references and as test
 oracles (never copied):
 
   backhand (wcampbell)     MIT          (no_std-friendly reader shape)
-  squashfs-ng deku notes   permissive   (field-layout cross-check)
   libsqsh (Enno Boland)    BSD-2-Clause (architecture reference, test reader and
                                          the layout check above; no code taken)
 
