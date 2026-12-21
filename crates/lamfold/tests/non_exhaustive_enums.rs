@@ -43,3 +43,14 @@ fn a_downstream_match_needs_a_wildcard_arm() {
     };
     assert_eq!([error, codec, kind, stream], ["known"; 4]);
 }
+
+#[cfg(feature = "verify")]
+#[test]
+fn a_hash_algorithm_match_needs_a_wildcard_arm() {
+    use lamfold::HashAlgorithm;
+    let algorithm = match HashAlgorithm::Sha256 {
+        HashAlgorithm::Sha256 | HashAlgorithm::Sha512 => "known",
+        _ => "future",
+    };
+    assert_eq!(algorithm, "known");
+}

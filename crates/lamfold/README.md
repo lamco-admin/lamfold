@@ -31,6 +31,7 @@ structure it reads. Spec: `the lamfold design spec`.
 | `BlockSource` / `SliceSource` — the byte source | ✅ done + tested |
 | `FoldFrontend` trait — the flock contract | ✅ defined |
 | `decode_into` and friends: decode into a caller's buffer, for every codec | ✅ additive, tested against the `Vec` API |
+| `resolve`, `read_path`, `read_dir_path`, `metadata_path`: access by path over any frontend, following symlinks | ✅ done + tested |
 | `Verifier` (the shepherd) seam + `NoVerifier` | ✅ seam in; fs-verity (SHA-256 and SHA-512) and dm-verity landed |
 | `fsverity_digest` and `MerkleVerifier`: fs-verity file digests, byte-identical to `fsverity digest` | ✅ both algorithms, 1 KiB to 64 KiB blocks, checked against fsverity-utils |
 | `DmVeritySource`: a dm-verity hash tree reader over any `BlockSource`, against a root hash you trust | ✅ checked against `veritysetup` |
@@ -44,6 +45,11 @@ pass with every codec round-tripping; `#![forbid(unsafe_code)]`.
 `miniz_oxide` (deflate/zlib), `lz4_flex` (lz4 block), `ruzstd` (zstd), `lzma-rust2`
 (xz/lzma), `lzokay` (lzo), and `sha2` for the `verify` feature. See `the lamfold
 design spec` §6 for the pinned set — zero copyleft anywhere in the tree.
+
+`decode(codec, input, expected_len)` treats `expected_len` as the most the block
+may decompress to, for every codec: Longer data is an error, never a prefix, and
+shorter data comes back at its own length, so compare the lengths where the
+filesystem records an exact one.
 
 ## Cargo features
 

@@ -6,7 +6,8 @@
 //!
 //! * `codec` — the decompression-codec registry (deflate, lz4, zstd, xz and lzo,
 //!   each behind a cargo feature), one decoder shared across all compressed
-//!   formats ([`decode`], [`lz4_block_with_dict`], [`microlzma_block_decode`]).
+//!   formats ([`decode`], or [`decode_into`] for a buffer the caller owns;
+//!   [`lz4_block_with_dict`] and [`microlzma_block_decode`] for EROFS).
 //! * `stream` — whole-stream decoding for data of unknown size, such as a
 //!   compressed initramfs member ([`decode_stream`], [`StreamCodec`]).
 //! * [`BlockCache`] — an immutable decompressed-block LRU (read-only ⇒ no
@@ -15,6 +16,11 @@
 //!   [`checked_full_read_len`], [`checked_block_len`]).
 //! * [`FoldFrontend`] — the trait the flock implements; [`Verifier`] — the
 //!   shepherd (integrity-verification seam).
+//! * Access by path over any frontend: [`resolve`], [`read_path`],
+//!   [`read_dir_path`], [`metadata_path`].
+//! * With the `verify` feature: fs-verity digests and block checks
+//!   (`fsverity_digest`, `MerkleVerifier`, `HashAlgorithm`) and a dm-verity
+//!   hash tree reader over any [`BlockSource`] (`DmVeritySource`).
 //! * [`BlockSource`] — the byte source a frontend reads over (LamBoot adapts its
 //!   own `BlockSource` to this at integration).
 //!
