@@ -22,6 +22,14 @@ All notable changes to lamfold-erofs are documented here. The format is based on
   back to back (deduplicated data) place them correctly.
 - LZ4 pclusters no longer take the preceding output as a dictionary. The format
   has no cross-pcluster references; a stream that makes one is now an error.
+- The reader no longer holds a compressed file's size to 512 MiB, because no
+  buffer is sized from it (a whole-file `lamfold::read_path` still is). Ranges of
+  a larger file read by pcluster.
+- The crate now calls `lamfold::decode_into`, `lz4_block_with_dict_into` and
+  `microlzma_block_decode_into_with_dict_limit`, so it needs a lamfold release that
+  has them; the published 0.1.5 doesn't (`cargo publish --dry-run` fails to verify
+  against it). `cargo semver-checks` against 0.1.3 reports no change: Everything
+  here is additive.
 
 ### Fixed
 
@@ -33,13 +41,11 @@ All notable changes to lamfold-erofs are documented here. The format is based on
   the test tree for legacy images, 2 for dedupe). The stream's end is found by
   walking its sequences, and a partially referenced pcluster contributes its
   first bytes.
-
 - A zstd pcluster that decodes to fewer bytes than its index entry says is an
   error. It used to shift the bytes of every pcluster after it, and a block read
   came back `Ok` with the wrong contents. The substrate's frame checks catch a
   frame that yields more than expected, and the reader now insists on exactly the
   decoded length for every algorithm.
-
 - A read in the last chunk of a chunk-based file of near `u64::MAX` bytes no
   longer overflows. The segment end `(idx + 1) * chunk` and the table offset
   `idx * entry size` are checked, and a build with overflow checks panicked on
@@ -58,7 +64,6 @@ All notable changes to lamfold-erofs are documented here. The format is based on
   (raw bytes, usually `/ab/cdef...`) so a caller can fetch the object itself.
   Inline and shared xattrs and long name prefixes are understood for this; no other
   xattr is exposed.
-
 - **A directory can no longer amplify a small image into gigabytes.** A
   chunk-based directory whose chunk table points every chunk at one real
   directory block listed 41 million entries (5 GB resident) from a 536 KB image.
@@ -84,8 +89,9 @@ All notable changes to lamfold-erofs are documented here. The format is based on
   reader uses is caught at open instead of surfacing as a misread. The CRC covers
   the block from byte 1024 with the checksum field read as zero, starts at `!0`
   and has no final inversion. Images without the flag are accepted as before. The
-  table is built at compile time, so there is no new dependency. A fixture that
-  was edited after mkfs wrote it (`hole_full.erofs`) had its checksum redone.
+  table is built at compile time, so there is no new dependency. An image that
+  0.1.3 opened with a bad checksum now fails to open. A fixture that was edited
+  after mkfs wrote it (`hole_full.erofs`) had its checksum redone.
 - **The LZMA dictionary cap.** A superblock LZMA config with a dictionary above
   8 MiB (`Z_EROFS_LZMA_MAX_DICT_SIZE`, eight times the 1 MiB pcluster cap) is
   `Corrupt`, and the substrate's `microlzma_block_decode_into_with_dict_limit`
