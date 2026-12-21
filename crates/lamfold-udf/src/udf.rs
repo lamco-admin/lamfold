@@ -20,9 +20,9 @@ use lamfold::{
     NodeId, Result, SubstrateCtx,
 };
 
-/// UDF logical sector size (the AVDP lives at "sector 256" = this × 256).
-const SECTOR: u64 = 2048;
-const AVDP_SECTOR: u32 = 256;
+/// The sector of the first anchor, and the distance of the second from the
+/// last sector; the third is the last sector itself (OSTA UDF 2.2.3).
+const ANCHOR_SECTOR: u32 = 256;
 /// Descriptor tag identifiers (ECMA-167 §3 / §4).
 const TAG_AVDP: u16 = 2;
 const TAG_PARTITION: u16 = 5;
@@ -74,6 +74,48 @@ pub struct Udf<S: BlockSource> {
     partition_start: u32,
     nodes: Vec<UdfInode>,
     by_lbn: BTreeMap<u32, NodeId>,
+}
+
+/// An Anchor Volume Descriptor Pointer, and the block size it was found with.
+struct Anchor {
+    block_size: u32,
+    mvds_len: u32,
+    mvds_loc: u32,
+}
+
+/// Look for an anchor at every place one can be, for every block size. The
+/// sector number in its tag is what tells the block sizes apart.
+fn find_anchor<S: BlockSource>(src: &mut S) -> Result<Option<Anchor>> {
+    let mut buf = [0u8; 4096];
+    // `None` is sector 256; `Some(back)` counts back from the last sector.
+    for back in [None, Some(ANCHOR_SECTOR), Some(0)] {
+        for block_size in BLOCK_SIZES {
+            let size = u64::from(block_size);
+            let sector = match back {
+                None => Some(ANCHOR_SECTOR),
+                Some(back) => (src.len() / size)
+                    .checked_sub(1 + u64::from(back))
+                    .and_then(|n| u32::try_from(n).ok()),
+            };
+            let Some(sector) = sector else { continue };
+            let off = u64::from(sector) * size;
+            if off + size > src.len() {
+                continue;
+            }
+            let Some(block) = buf.get_mut(..block_size as usize) else {
+                continue;
+            };
+            src.read_at(off, block)?;
+            if verify_tag(block, TAG_AVDP, sector).is_ok() {
+                return Ok(Some(Anchor {
+                    block_size,
+                    mvds_len: le_u32(block, 16)?,
+                    mvds_loc: le_u32(block, 20)?,
+                }));
+            }
+        }
+    }
+    Ok(None)
 }
 
 impl<S: BlockSource> Udf<S> {
@@ -274,39 +316,28 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
     const TAG: &'static str = "udf";
 
     fn probe(src: &mut S) -> Result<bool> {
-        let off = u64::from(AVDP_SECTOR) * SECTOR;
-        if src.len() < off + 4 {
-            return Ok(false);
-        }
-        let mut t = [0u8; 4];
-        src.read_at(off, &mut t)?;
-        Ok(u16::from_le_bytes([t[0], t[1]]) == TAG_AVDP)
+        Ok(find_anchor(src)?.is_some())
     }
 
-    fn open(src: S, _cx: &mut SubstrateCtx<'_>) -> Result<Self> {
+    fn open(mut src: S, _cx: &mut SubstrateCtx<'_>) -> Result<Self> {
+        let Anchor {
+            block_size,
+            mvds_len,
+            mvds_loc,
+        } = find_anchor(&mut src)?.ok_or(FoldError::Corrupt(
+            "udf: no Anchor Volume Descriptor Pointer",
+        ))?;
         let mut me = Udf {
             src,
-            block_size: SECTOR as u32,
+            block_size,
             partition_start: 0,
             nodes: Vec::new(),
             by_lbn: BTreeMap::new(),
         };
-
-        // Anchor Volume Descriptor Pointer at sector 256 → Main VDS extent.
-        let avdp = me.read_block(AVDP_SECTOR)?;
-        if le_u16(&avdp, 0)? != TAG_AVDP {
-            return Err(FoldError::Corrupt(
-                "udf: no Anchor VD Pointer at sector 256",
-            ));
-        }
-        verify_tag(&avdp, TAG_AVDP, AVDP_SECTOR)?;
-        let mvds_len = le_u32(&avdp, 16)?;
-        let mvds_loc = le_u32(&avdp, 20)?;
-
         // Walk the Main VDS for the Partition + Logical Volume descriptors.
         let mut partition_start = None;
         let mut lvd = None; // (logical_block_size, fsd_lb)
-        let n_sectors = (mvds_len / SECTOR as u32).min(MAX_VDS_SECTORS);
+        let n_sectors = (mvds_len / block_size).min(MAX_VDS_SECTORS);
         for i in 0..n_sectors {
             let at = mvds_loc
                 .checked_add(i)
@@ -336,7 +367,13 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
                 "udf: unsupported logical block size",
             ));
         }
-        me.block_size = lbs;
+        // UDF makes the sector and logical block sizes the same, and the anchor
+        // was found by sector.
+        if lbs != block_size {
+            return Err(FoldError::Unsupported(
+                "udf: logical block size differs from the sector size",
+            ));
+        }
 
         // File Set Descriptor → root directory ICB.
         let fsd = me.read_descriptor(fsd_lb)?;

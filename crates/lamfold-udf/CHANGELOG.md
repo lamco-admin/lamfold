@@ -6,6 +6,13 @@ All notable changes to lamfold-udf are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- Logical block sizes of 512, 1024 and 4096 bytes. Only 2048 opened before,
+  and `mkudffs` writes 512 on an image file.
+- The backup anchors, at 256 sectors before the last one and in the last one,
+  are tried when sector 256 has none.
+
 ### Fixed
 
 - A block address (a 32-bit partition start plus a 32-bit block number) that

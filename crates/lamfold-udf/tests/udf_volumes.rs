@@ -291,3 +291,27 @@ fn a_directory_its_extents_do_not_cover_is_refused() {
         assert!(matches!(names(&v.img, "/"), Err(FoldError::Corrupt(_))));
     }
 }
+
+// Block sizes and anchors.
+
+#[test]
+fn every_block_size_opens() {
+    for bs in [512, 1024, 2048, 4096] {
+        let v = one_file(bs);
+        assert!(Udf::probe(&mut SliceSource::new(&v.img)).unwrap(), "{bs}");
+        assert_eq!(read(&v.img, "/a").unwrap(), b"alpha", "{bs}");
+    }
+}
+
+#[test]
+fn a_backup_anchor_opens_the_volume() {
+    for bs in [512, 2048] {
+        for back in [256, 0] {
+            let mut v = one_file(bs);
+            v.img[256 * bs..257 * bs].fill(0);
+            v.anchor(BLOCKS - 1 - back);
+            assert!(Udf::probe(&mut SliceSource::new(&v.img)).unwrap());
+            assert_eq!(read(&v.img, "/a").unwrap(), b"alpha", "{bs} N-{back}");
+        }
+    }
+}

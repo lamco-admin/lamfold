@@ -1,0 +1,21 @@
+//! A volume `mkudffs` made with 512-byte blocks and the kernel populated; see
+//! `fixtures/regenerate-udf201-bs512.sh` for its contents.
+
+use lamfold::{FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold_udf::Udf;
+
+const IMG: &[u8] = include_bytes!("fixtures/udf201-bs512.img");
+
+fn read(path: &str) -> Result<Vec<u8>, FoldError> {
+    let nov = NoVerifier;
+    let mut cx = SubstrateCtx { verifier: &nov };
+    let mut fs = Udf::open(SliceSource::new(IMG), &mut cx)?;
+    lamfold::read_path(&mut fs, &mut cx, path)
+}
+
+#[test]
+fn reads_512_byte_blocks() {
+    assert!(Udf::probe(&mut SliceSource::new(IMG)).unwrap());
+    assert_eq!(read("/readme.txt").unwrap(), b"udf 512 root file\n");
+    assert_eq!(read("/sub/inner.txt").unwrap(), b"udf 512 nested file\n");
+}
