@@ -10,6 +10,7 @@ use lamfold::{decode_into, BlockSource, Codec, FoldError, Result};
 
 use crate::block_cache::{Block, BlockCache};
 use crate::policy::ReadPolicy;
+use crate::superblock::Superblock;
 
 /// Most bytes a metadata block holds once decoded.
 pub(crate) const META_MAX: usize = 8192;
@@ -34,8 +35,10 @@ pub(crate) enum Kind {
 
 pub(crate) struct DecodedBlocks<S> {
     pub(crate) src: S,
-    pub(crate) codec: Codec,
+    codec: Codec,
     pub(crate) block_size: u32,
+    /// Nothing of the file system is stored past this.
+    end: u64,
     metadata: BlockCache,
     data: BlockCache,
     fragments: BlockCache,
@@ -52,11 +55,12 @@ fn buffer(len: usize) -> Result<Vec<u8>> {
 }
 
 impl<S: BlockSource> DecodedBlocks<S> {
-    pub(crate) fn new(src: S, codec: Codec, block_size: u32, policy: &ReadPolicy) -> Self {
+    pub(crate) fn new(src: S, sb: &Superblock, policy: &ReadPolicy) -> Self {
         Self {
             src,
-            codec,
-            block_size,
+            codec: sb.codec,
+            block_size: sb.block_size,
+            end: sb.bytes_used,
             metadata: BlockCache::new(policy.metadata_cache_bytes),
             data: BlockCache::new(policy.data_cache_bytes),
             fragments: BlockCache::new(policy.fragment_cache_bytes),
@@ -163,6 +167,14 @@ impl<S: BlockSource> DecodedBlocks<S> {
             if len > self.block_size {
                 return Err(FoldError::Corrupt(
                     "squashfs: stored block larger than the block size",
+                ));
+            }
+            if at
+                .checked_add(u64::from(len))
+                .is_none_or(|after| after > self.end)
+            {
+                return Err(FoldError::Corrupt(
+                    "squashfs: block stored past the end of the file system",
                 ));
             }
             self.fetch(at, len as usize)?;

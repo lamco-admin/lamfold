@@ -37,6 +37,7 @@ mod fields;
 mod inode;
 mod policy;
 mod squash;
+mod superblock;
 
 pub use policy::{
     ReadPolicy, DEFAULT_DATA_CACHE_BYTES, DEFAULT_FRAGMENT_CACHE_BYTES, DEFAULT_MAX_DIR_ENTRIES,

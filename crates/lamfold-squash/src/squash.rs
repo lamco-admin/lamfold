@@ -12,18 +12,18 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use lamfold::{
-    BlockSource, Codec, DirEntry, FileKind, FoldError, FoldFrontend, Metadata, NodeId, Result,
+    BlockSource, DirEntry, FileKind, FoldError, FoldFrontend, Metadata, NodeId, Result,
     SubstrateCtx,
 };
 
 use crate::block_map::{BlockMaps, Position};
 use crate::decoded::{DecodedBlocks, Kind, MetaCursor, SIZE_MASK};
 use crate::directory::Listing;
-use crate::fields::{le_u16, le_u32, le_u64};
+use crate::fields::{le_u32, le_u64};
 use crate::inode::{read_inode, Body, Inode, NO_FRAGMENT};
 use crate::policy::ReadPolicy;
+use crate::superblock::{Superblock, MAGIC, SUPERBLOCK_LEN};
 
-const MAGIC: u32 = 0x7371_7368; // "hsqs"
 /// An inode reference is a 32-bit block offset and a 16-bit offset in it.
 const REF_BITS: u32 = 48;
 
@@ -31,6 +31,8 @@ struct Tables {
     inodes: u64,
     directories: u64,
     fragments: u64,
+    /// `bytes_used`: Nothing of the file system is stored past it.
+    end: u64,
 }
 
 /// A mounted SquashFS volume.
@@ -74,46 +76,29 @@ impl<S: BlockSource> SquashFs<S> {
     /// [`FoldFrontend::open`] with limits of the caller's choosing.
     pub fn open_with_policy(mut src: S, policy: ReadPolicy) -> Result<Self> {
         let mut sb = [0u8; 96];
-        if src.len() < 96 {
+        if src.len() < SUPERBLOCK_LEN {
             return Err(FoldError::Corrupt(
                 "squashfs: source shorter than superblock",
             ));
         }
         src.read_at(0, &mut sb)?;
-        if le_u32(&sb, 0)? != MAGIC {
-            return Err(FoldError::Corrupt("squashfs: bad magic"));
-        }
-        let codec = match le_u16(&sb, 20)? {
-            1 => Codec::Zlib,
-            3 => Codec::Lzo,
-            4 => Codec::Xz,
-            5 => Codec::Lz4,
-            6 => Codec::Zstd,
-            2 => return Err(FoldError::Unsupported("squashfs: legacy lzma1 compression")),
-            _ => return Err(FoldError::Unsupported("squashfs: unknown compression id")),
-        };
-        let block_size = le_u32(&sb, 12)?;
-        if block_size == 0 || block_size > (1 << 20) {
-            return Err(FoldError::Corrupt("squashfs: implausible block size"));
-        }
-        let root = le_u64(&sb, 32)?;
-        if root >> REF_BITS != 0 {
-            return Err(FoldError::Corrupt("squashfs: inode reference out of range"));
-        }
-        let tables = Tables {
-            inodes: le_u64(&sb, 64)?,
-            directories: le_u64(&sb, 72)?,
-            fragments: le_u64(&sb, 80)?,
-        };
+        let sb = Superblock::parse(&sb, src.len())?;
         let mut me = SquashFs {
-            blocks: DecodedBlocks::new(src, codec, block_size, &policy),
-            tables,
-            root,
+            blocks: DecodedBlocks::new(src, &sb, &policy),
+            root: sb.root,
+            tables: Tables {
+                inodes: sb.inodes,
+                directories: sb.directories,
+                fragments: sb.fragments,
+                end: sb.bytes_used,
+            },
             policy,
             maps: BlockMaps::default(),
             fragment_pointer: None,
         };
-        me.inode(root)?;
+        if me.inode(me.root)?.kind != FileKind::Directory {
+            return Err(FoldError::Corrupt("squashfs: the root is not a directory"));
+        }
         Ok(me)
     }
 
@@ -138,7 +123,7 @@ impl<S: BlockSource> SquashFs<S> {
         let cursor = MetaCursor {
             block,
             offset: (node & 0xFFFF) as usize,
-            end: self.tables.directories.min(self.blocks.src.len()),
+            end: self.tables.directories,
         };
         read_inode(&mut self.blocks, cursor)
     }
@@ -154,12 +139,11 @@ impl<S: BlockSource> SquashFs<S> {
             return Err(FoldError::NotDirectory);
         };
         // The directory table runs up to the first fragment metadata block, or
-        // to the end of the source when the image has no fragments.
-        let len = self.blocks.src.len();
+        // to the end of the file system when the image has no fragments.
         let end = if self.tables.fragments >= self.tables.directories {
-            self.tables.fragments.min(len)
+            self.tables.fragments.min(self.tables.end)
         } else {
-            len
+            self.tables.end
         };
         let cursor = MetaCursor {
             block: offset_in_image(self.tables.directories, u64::from(block))?,
@@ -200,7 +184,7 @@ impl<S: BlockSource> SquashFs<S> {
         let mut cursor = MetaCursor {
             block: entries,
             offset: (index % 512) as usize * 16,
-            end: self.tables.fragments.min(self.blocks.src.len()),
+            end: self.tables.fragments.min(self.tables.end),
         };
         let mut entry = [0u8; 16];
         self.blocks.read_metadata(&mut cursor, &mut entry)?;

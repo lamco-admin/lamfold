@@ -33,6 +33,12 @@ All notable changes to lamfold-squash are documented here. The format is based o
   is read only as far as a read reaches, and a stored block is no larger than
   the block size.
 - A directory listing had no limit on its entries.
+- **The superblock is checked before anything is read through it.** Only version
+  4.0 is mounted (a 3.x image is `Unsupported` by name), the block size must be a
+  power of two from 4 KiB to 1 MiB that agrees with `block_log`, `bytes_used`
+  must fit the source, every table and stored block must lie inside
+  `bytes_used`, and the root must be a directory. A block size of 1 overflowed
+  the block list length, and a truncated source failed later with an I/O error.
 - A metadata read stops at the end of its table instead of running on into
   whatever follows it.
 

@@ -29,7 +29,9 @@ Spec: `the lamfold design spec` §4.
 | **A lookup reads only the listing and the entry it matches** | Read |
 | xattrs, the export and lookup tables, the directory index (listings are scanned) | Not used |
 
-Legacy `lzma1` (id 2) is refused with `Unsupported`. Verified against real
+Legacy `lzma1` (id 2) and every version but 4.0 are refused with `Unsupported`.
+A superblock that contradicts itself or points outside the file system is
+`Corrupt`. Verified against real
 `mksquashfs` images, including a 600 MiB sparse file larger than lamfold's
 whole-file read cap. `#![forbid(unsafe_code)]`.
 
