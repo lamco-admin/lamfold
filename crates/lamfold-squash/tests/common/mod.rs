@@ -1,0 +1,281 @@
+//! Hand-assembled SquashFS 4.0 images with stored (uncompressed) blocks, so a
+//! test can state any claim an image might make, and a source that records what
+//! the reader asked it for.
+
+#![allow(
+    dead_code,
+    reason = "each test binary uses its own part of the builder"
+)]
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use lamfold::{BlockSource, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold_squash::SquashFs;
+
+pub const BS: u32 = 4096;
+pub const META: usize = 8192;
+pub const NO_FRAG: u32 = 0xFFFF_FFFF;
+pub const STORED: u32 = 1 << 24;
+pub const DIR: u16 = 1;
+pub const FILE: u16 = 2;
+pub const LINK: u16 = 3;
+
+pub struct Entry {
+    pub name: Vec<u8>,
+    pub inode: u64,
+    pub kind: u16,
+}
+
+pub fn entry(name: impl Into<Vec<u8>>, inode: u64, kind: u16) -> Entry {
+    Entry {
+        name: name.into(),
+        inode,
+        kind,
+    }
+}
+
+pub struct Image {
+    pub block_size: u32,
+    data: Vec<u8>,
+    inodes: Vec<u8>,
+    dirs: Vec<u8>,
+    frags: Vec<(u64, u32)>,
+}
+
+/// Where the metadata block holding logical byte `at` starts, relative to its
+/// table: Every block before it is stored whole.
+fn meta_block(at: usize) -> u32 {
+    u32::try_from(at / META * (META + 2)).unwrap()
+}
+
+fn meta_table(out: &mut Vec<u8>, table: &[u8]) {
+    for chunk in table.chunks(META) {
+        out.extend((0x8000u16 | u16::try_from(chunk.len()).unwrap()).to_le_bytes());
+        out.extend(chunk);
+    }
+}
+
+impl Image {
+    pub fn new() -> Self {
+        Self {
+            block_size: BS,
+            data: Vec::new(),
+            inodes: Vec::new(),
+            dirs: Vec::new(),
+            frags: Vec::new(),
+        }
+    }
+
+    /// Append stored bytes to the data area and return their offset in the image.
+    pub fn data(&mut self, bytes: &[u8]) -> u64 {
+        let at = 96 + self.data.len() as u64;
+        self.data.extend(bytes);
+        at
+    }
+
+    pub fn fragment(&mut self, bytes: &[u8]) -> u32 {
+        let at = self.data(bytes);
+        self.frags
+            .push((at, STORED | u32::try_from(bytes.len()).unwrap()));
+        u32::try_from(self.frags.len() - 1).unwrap()
+    }
+
+    /// Append raw inode bytes and return the reference to them.
+    pub fn inode(&mut self, bytes: &[u8]) -> u64 {
+        let at = self.inodes.len();
+        self.inodes.extend(bytes);
+        (u64::from(meta_block(at)) << 16) | (at % META) as u64
+    }
+
+    fn header(kind: u16) -> Vec<u8> {
+        let mut b = Vec::new();
+        b.extend(kind.to_le_bytes());
+        b.extend(0o644u16.to_le_bytes());
+        b.extend([0u8; 12]); // uid, gid, mtime, inode number
+        b
+    }
+
+    /// A regular file with the basic inode. `sizes` are the block list words.
+    pub fn file_inode(&mut self, size: u32, start: u64, frag: (u32, u32), sizes: &[u32]) -> u64 {
+        let mut b = Self::header(2);
+        b.extend(u32::try_from(start).unwrap().to_le_bytes());
+        b.extend(frag.0.to_le_bytes());
+        b.extend(frag.1.to_le_bytes());
+        b.extend(size.to_le_bytes());
+        for s in sizes {
+            b.extend(s.to_le_bytes());
+        }
+        self.inode(&b)
+    }
+
+    /// A file stored as whole blocks, no fragment.
+    pub fn file(&mut self, content: &[u8]) -> u64 {
+        let mut sizes = Vec::new();
+        let start = 96 + self.data.len() as u64;
+        for chunk in content.chunks(self.block_size as usize) {
+            self.data(chunk);
+            sizes.push(STORED | u32::try_from(chunk.len()).unwrap());
+        }
+        self.file_inode(
+            u32::try_from(content.len()).unwrap(),
+            start,
+            (NO_FRAG, 0),
+            &sizes,
+        )
+    }
+
+    pub fn symlink_inode(&mut self, claimed: u32, target: &[u8]) -> u64 {
+        let mut b = Self::header(3);
+        b.extend(1u32.to_le_bytes());
+        b.extend(claimed.to_le_bytes());
+        b.extend(target);
+        self.inode(&b)
+    }
+
+    /// Append a listing; returns (block, offset, inode size field).
+    pub fn listing(&mut self, entries: &[Entry]) -> (u32, u16, u32) {
+        let at = self.dirs.len();
+        let mut i = 0;
+        while i < entries.len() {
+            let start = entries[i].inode >> 16;
+            let run = entries[i..]
+                .iter()
+                .take(256)
+                .take_while(|e| e.inode >> 16 == start)
+                .count();
+            self.dirs
+                .extend(u32::try_from(run - 1).unwrap().to_le_bytes());
+            self.dirs
+                .extend(u32::try_from(start).unwrap().to_le_bytes());
+            self.dirs.extend(1u32.to_le_bytes());
+            for e in &entries[i..i + run] {
+                self.dirs.extend(((e.inode & 0xFFFF) as u16).to_le_bytes());
+                self.dirs.extend(0u16.to_le_bytes());
+                self.dirs.extend(e.kind.to_le_bytes());
+                self.dirs
+                    .extend(u16::try_from(e.name.len() - 1).unwrap().to_le_bytes());
+                self.dirs.extend(&e.name);
+            }
+            i += run;
+        }
+        (
+            meta_block(at),
+            (at % META) as u16,
+            u32::try_from(self.dirs.len() - at + 3).unwrap(),
+        )
+    }
+
+    /// An extended directory inode over a listing described by the caller.
+    pub fn dir_inode(&mut self, (block, offset, size): (u32, u16, u32)) -> u64 {
+        let mut b = Self::header(8);
+        b.extend(2u32.to_le_bytes()); // nlink
+        b.extend(size.to_le_bytes());
+        b.extend(block.to_le_bytes());
+        b.extend(1u32.to_le_bytes()); // parent
+        b.extend(0u16.to_le_bytes()); // index count
+        b.extend(offset.to_le_bytes());
+        b.extend(NO_FRAG.to_le_bytes()); // xattr
+        self.inode(&b)
+    }
+
+    pub fn dir(&mut self, entries: &[Entry]) -> u64 {
+        let listing = self.listing(entries);
+        self.dir_inode(listing)
+    }
+
+    pub fn finish(&self, root: u64) -> Vec<u8> {
+        let mut img = vec![0u8; 96];
+        img.extend(&self.data);
+        let inode_start = img.len() as u64;
+        meta_table(&mut img, &self.inodes);
+        let dir_start = img.len() as u64;
+        meta_table(&mut img, &self.dirs);
+
+        let mut pointers = Vec::new();
+        for chunk in self.frags.chunks(512) {
+            pointers.push(img.len() as u64);
+            let mut table = Vec::new();
+            for (at, size) in chunk {
+                table.extend(at.to_le_bytes());
+                table.extend(size.to_le_bytes());
+                table.extend([0u8; 4]);
+            }
+            meta_table(&mut img, &table);
+        }
+        let frag_start = img.len() as u64;
+        for p in &pointers {
+            img.extend(p.to_le_bytes());
+        }
+
+        let id_block = img.len() as u64;
+        meta_table(&mut img, &0u32.to_le_bytes());
+        let id_start = img.len() as u64;
+        img.extend(id_block.to_le_bytes());
+
+        let used = img.len() as u64;
+        let mut sb = Vec::new();
+        sb.extend(0x7371_7368u32.to_le_bytes());
+        sb.extend(1u32.to_le_bytes()); // inode count
+        sb.extend(0u32.to_le_bytes()); // mtime
+        sb.extend(self.block_size.to_le_bytes());
+        sb.extend(u32::try_from(self.frags.len()).unwrap().to_le_bytes());
+        sb.extend(1u16.to_le_bytes()); // gzip
+        sb.extend((self.block_size.trailing_zeros() as u16).to_le_bytes());
+        sb.extend(0u16.to_le_bytes()); // flags
+        sb.extend(1u16.to_le_bytes()); // id count
+        sb.extend(4u16.to_le_bytes());
+        sb.extend(0u16.to_le_bytes());
+        for v in [
+            root,
+            used,
+            id_start,
+            u64::MAX,
+            inode_start,
+            dir_start,
+            frag_start,
+            u64::MAX,
+        ] {
+            sb.extend(v.to_le_bytes());
+        }
+        img[..96].copy_from_slice(&sb);
+        img
+    }
+}
+
+/// Every read the reader made, as (offset, length).
+pub type ReadLog = Rc<RefCell<Vec<(u64, usize)>>>;
+
+pub struct Recorded<'a> {
+    inner: SliceSource<'a>,
+    log: ReadLog,
+}
+
+impl BlockSource for Recorded<'_> {
+    fn len(&self) -> u64 {
+        self.inner.len()
+    }
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> lamfold::Result<()> {
+        self.log.borrow_mut().push((offset, buf.len()));
+        self.inner.read_at(offset, buf)
+    }
+}
+
+pub fn with_cx<T>(f: impl FnOnce(&mut SubstrateCtx<'_>) -> T) -> T {
+    f(&mut SubstrateCtx {
+        verifier: &NoVerifier,
+    })
+}
+
+pub fn open(img: &[u8]) -> lamfold::Result<SquashFs<Recorded<'_>>> {
+    open_logged(img).map(|(fs, _)| fs)
+}
+
+pub fn open_logged(img: &[u8]) -> lamfold::Result<(SquashFs<Recorded<'_>>, ReadLog)> {
+    let log = ReadLog::default();
+    let src = Recorded {
+        inner: SliceSource::new(img),
+        log: log.clone(),
+    };
+    with_cx(|cx| SquashFs::open(src, cx)).map(|fs| (fs, log))
+}

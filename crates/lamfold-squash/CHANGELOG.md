@@ -6,7 +6,35 @@ All notable changes to lamfold-squash are documented here. The format is based o
 
 ## [Unreleased]
 
+### Added
+
+- `ReadPolicy`, `SquashFs::open_with_policy`, `SquashFs::read_policy` and
+  `SquashFs::set_read_policy`: Byte caps for the metadata, data block and
+  fragment block caches (1 MiB, 2 MiB and 4 MiB by default), a limit on the
+  entries of one directory (2^20) and on the data blocks of one file (2^24).
+
+### Changed
+
+- **Blocks are decoded once and kept, up to the caps above.** A small read
+  no longer decodes its whole block again, and files that share a fragment
+  block no longer decode it once each.
+- **A lookup walks the directory listing and reads nothing about the other
+  entries.** A listing reads no child inode either: Each entry's kind comes from
+  the listing.
+- A node id is now the inode reference, and the root's id is no longer 0. Ids
+  stay opaque and stable for a volume.
+
 ### Fixed
+
+- **A few bytes could make the reader allocate hundreds of MiB or several GiB,**
+  which ends the boot on a UEFI heap. Directory sizes, symlink targets and block
+  counts from the image are no longer allocated up front: Listings are walked
+  entry by entry, a symlink target is at most 65,535 bytes, a file's block list
+  is read only as far as a read reaches, and a stored block is no larger than
+  the block size.
+- A directory listing had no limit on its entries.
+- A metadata read stops at the end of its table instead of running on into
+  whatever follows it.
 
 - An offset sum from the image no longer wraps. The inode reference added to the
   inode table start, the metadata block and fragment table reads, the directory

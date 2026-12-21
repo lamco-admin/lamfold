@@ -26,11 +26,29 @@ Spec: `the lamfold design spec` §4.
 | Superblock, compressed metadata blocks, basic and extended directory, file and symlink inodes, directory listings | Read |
 | Data blocks (compressed or stored), sparse blocks as zeros, fragment tails | Read |
 | **`read_at` decodes only the blocks it touches**, so a file of any size reads in pieces | Read (0.1.1) |
+| **A lookup reads only the listing and the entry it matches** | Read |
 | xattrs, the export and lookup tables, the directory index (listings are scanned) | Not used |
 
 Legacy `lzma1` (id 2) is refused with `Unsupported`. Verified against real
 `mksquashfs` images, including a 600 MiB sparse file larger than lamfold's
 whole-file read cap. `#![forbid(unsafe_code)]`.
+
+## Memory and limits
+
+Nothing is allocated because an image says how long it is. Blocks are decoded
+when a request first needs them and kept in caches bounded by bytes, and
+`ReadPolicy` sets the bounds. `SquashFs::open` uses the defaults;
+`SquashFs::open_with_policy` and `set_read_policy` take others.
+
+| limit | default |
+| ----- | ------- |
+| Decoded metadata blocks kept | 1 MiB |
+| Decoded data blocks kept | 2 MiB |
+| Decoded fragment blocks kept | 4 MiB |
+| Entries in one directory | 1,048,576 |
+| Data blocks in one file | 16,777,216 |
+
+Each cache also keeps the block used last, whatever its cap.
 
 ## Compression features
 
