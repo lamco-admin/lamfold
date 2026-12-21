@@ -527,9 +527,19 @@ impl<S: BlockSource> Erofs<S> {
             let raw = block
                 .get(nameoff..name_end)
                 .ok_or(FoldError::Corrupt("erofs: dirent name OOB"))?;
-            // names are not NUL-terminated, but the final name in a block may be
-            // zero-padded to the block boundary.
-            let name = raw.split(|&b| b == 0).next().unwrap_or(raw);
+            // A name runs to the next name's offset, so only the block's last name
+            // can be followed by zero padding (erofs-utils `lib/namei.c` measures
+            // it with `strnlen`). A NUL inside any other name would cut it short
+            // and alias a shorter one, and a slash makes an entry no path reaches;
+            // POSIX allows neither, so the directory is corrupt.
+            let name = if i + 1 == count {
+                raw.split(|&b| b == 0).next().unwrap_or(raw)
+            } else {
+                raw
+            };
+            if name.contains(&0) || name.contains(&b'/') {
+                return Err(FoldError::Corrupt("erofs: NUL or slash in a name"));
+            }
             if name.is_empty() || name == b"." || name == b".." {
                 continue;
             }

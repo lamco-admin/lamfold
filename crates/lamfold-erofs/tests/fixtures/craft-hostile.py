@@ -154,3 +154,23 @@ elif what == 'dirblkbits':
     meta[0:32] = compact(0, 0x41ed, len(small), 2)
     meta[128:160] = compact(0, 0x81a4, 0, 0)
     write('dirblkbits1.erofs', [pad(bytes(s), BS), bytes(meta), pad(small, BS)])
+
+def names_image(out, names, dirblkbits=0):
+    """A root directory of the given (name, file type) entries, each naming a
+    empty regular file (nid 4); `dirblkbits` is superblock byte 90."""
+    entries = [(b'.', 0, 2), (b'..', 0, 2)] + [(n, 4, t) for (n, t) in names]
+    db = dirblock(entries)
+    s = bytearray(sb(blocks=3))
+    s[1024 + 90] = dirblkbits
+    meta = bytearray(BS)
+    meta[0:32] = compact(0, 0x41ed, len(db), 2)
+    meta[128:160] = compact(0, 0x81a4, 0, 0)
+    write(out, [pad(bytes(s), BS), bytes(meta), pad(db, BS)])
+
+if what == 'names-fixtures':
+    # a NUL inside a name that isn't the block's last entry; a slash; names that
+    # aren't UTF-8; the zero padding after the last name; dirblkbits set.
+    names_image('names_nul.erofs', [(b'x\x00y', 1), (b'z', 1)])
+    names_image('names_slash.erofs', [(b'a/b', 1), (b'z', 1)])
+    names_image('names_bytes.erofs', [(b'ok', 1), (b'\xff\xfe', 1), (b'last', 1)])
+    names_image('dirblkbits_set.erofs', [(b'a', 1), (b'b', 1)], dirblkbits=1)

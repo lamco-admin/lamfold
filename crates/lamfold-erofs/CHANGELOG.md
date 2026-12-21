@@ -51,6 +51,13 @@ All notable changes to lamfold-erofs are documented here. The format is based on
   `idx * entry size` are checked, and a build with overflow checks panicked on
   the first.
 
+- A directory entry whose name holds a NUL, or a slash, is an error
+  (`Corrupt`) instead of a listed alias. A name ends where the next one starts, so
+  only the block's last name can be followed by zero padding; `x\0y` used to list
+  as a second `x`, which a lookup of `x` could return, and `a/b` was listed but
+  unreachable by path. Names that aren't UTF-8 still list with U+FFFD, and the
+  README says so.
+
 ### Security
 
 - **Composefs files whose data lives in the object store no longer read as

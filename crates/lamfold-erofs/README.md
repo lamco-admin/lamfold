@@ -42,6 +42,14 @@ decoded), and decoded pclusters are kept in a cache bounded in bytes (8 MiB by
 default; `ReadPolicy::with_cache_bytes` changes it). Peak memory for a whole-file
 read is the output plus one pcluster plus the cache.
 
+Names are listed as UTF-8: Bytes that aren't valid UTF-8 come back as U+FFFD,
+so such a name is listed but can't be looked up by its real bytes, and two of
+them can look alike. A NUL inside a name, or a slash, makes the directory
+`Corrupt`, because POSIX allows neither and either would alias another name. The
+superblock's `dirblkbits` byte is declared in the format but unused by mkfs and by
+erofs-utils' reader, which both cut directories at the block size; this reader
+does the same, and an image that sets it reads as it does with it clear.
+
 Nothing on the refused list is misread: An image that uses one of them fails to
 open, or the file that uses it fails to read, with a typed error.
 
