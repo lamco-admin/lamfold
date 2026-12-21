@@ -8,6 +8,9 @@ All notable changes to lamfold-udf are documented here. The format is based on
 
 ### Added
 
+- Symbolic links. Their targets are read, so paths resolve through them, and
+  `metadata` reports the target's length. Every link used to fail resolution
+  as corrupt.
 - Logical block sizes of 512, 1024 and 4096 bytes. Only 2048 opened before,
   and `mkudffs` writes 512 on an image file.
 - The backup anchors, at 256 sectors before the last one and in the last one,

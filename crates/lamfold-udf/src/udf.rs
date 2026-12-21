@@ -43,6 +43,8 @@ const MAX_VDS_SECTORS: u32 = 64;
 const BLOCK_SIZES: [u32; 4] = [2048, 512, 1024, 4096];
 /// A directory is read whole, so what it claims is capped before any of it is.
 const MAX_DIR_BYTES: u64 = 64 << 20;
+/// A link's data is path components, read whole; a Linux path is 4 KiB.
+const MAX_SYMLINK_BYTES: u64 = 64 << 10;
 /// Overlapping extents can repeat one block, so the byte cap alone doesn't
 /// bound how many entries a small image lists.
 const MAX_DIR_ENTRIES: usize = 1 << 20;
@@ -338,6 +340,13 @@ impl<S: BlockSource> Udf<S> {
         Ok(None)
     }
 
+    fn symlink_target(&mut self, node: NodeId) -> Result<Vec<u8>> {
+        let data = self.data(node)?;
+        let size = self.node(node)?.size;
+        let bytes = self.read_whole(size, MAX_SYMLINK_BYTES, &data)?;
+        parse_path_components(&bytes)
+    }
+
     /// A directory's names and the File Entry block each one points at, from
     /// the directory's own data.
     fn entries(&mut self, dir: NodeId) -> Result<Vec<(String, u32)>> {
@@ -346,7 +355,7 @@ impl<S: BlockSource> Udf<S> {
         if node.kind != FileKind::Directory {
             return Err(FoldError::NotDirectory);
         }
-        let bytes = self.read_directory(node.size, &data)?;
+        let bytes = self.read_whole(node.size, MAX_DIR_BYTES, &data)?;
         let blocks = BlockMap::new(node.lbn, &data, self.block_size)?;
         parse_fids(&bytes, MAX_DIR_ENTRIES, |p| blocks.block_of(p))
     }
@@ -357,13 +366,11 @@ impl<S: BlockSource> Udf<S> {
         Ok(u64::from(block) * u64::from(self.block_size))
     }
 
-    /// Read a whole directory's data, which must cover the size it claims.
-    fn read_directory(&mut self, size: u64, data: &FileData) -> Result<Vec<u8>> {
-        if size > MAX_DIR_BYTES {
-            return Err(FoldError::FileTooLarge {
-                size,
-                max: MAX_DIR_BYTES,
-            });
+    /// Read the whole data of a directory or symlink, which must cover the
+    /// size it claims and be no more than `max`.
+    fn read_whole(&mut self, size: u64, max: u64, data: &FileData) -> Result<Vec<u8>> {
+        if size > max {
+            return Err(FoldError::FileTooLarge { size, max });
         }
         let total = checked_full_read_len(size)?;
         let mut out = Vec::new();
@@ -379,7 +386,7 @@ impl<S: BlockSource> Udf<S> {
                     let take = core::cmp::min(e.len as usize, total - start);
                     let lbn = e
                         .lbn
-                        .ok_or(FoldError::Corrupt("udf: unrecorded extent in a directory"))?;
+                        .ok_or(FoldError::Corrupt("udf: unrecorded extent in metadata"))?;
                     let at = self.extent_offset(lbn)?;
                     out.resize(start + take, 0);
                     self.src.read_at(at, &mut out[start..])?;
@@ -387,7 +394,7 @@ impl<S: BlockSource> Udf<S> {
             }
         }
         if out.len() < total {
-            return Err(FoldError::Corrupt("udf: directory extents end early"));
+            return Err(FoldError::Corrupt("udf: extents end early"));
         }
         Ok(out)
     }
@@ -516,11 +523,28 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
 
     fn metadata(&mut self, node: NodeId, _cx: &mut SubstrateCtx<'_>) -> Result<Metadata> {
         let inode = self.node(node)?;
+        let mut size = inode.size;
+        if inode.kind == FileKind::Symlink {
+            // The recorded size is that of the path components. A link that
+            // can't be decoded keeps it, and `read_link` says why.
+            match self.symlink_target(node) {
+                Ok(target) => size = target.len() as u64,
+                Err(e @ FoldError::Io(_)) => return Err(e),
+                Err(_) => {}
+            }
+        }
         Ok(Metadata {
             kind: inode.kind,
-            size: inode.size,
+            size,
             mode: 0,
         })
+    }
+
+    fn read_link(&mut self, node: NodeId, _cx: &mut SubstrateCtx<'_>) -> Result<Option<Vec<u8>>> {
+        if self.node(node)?.kind != FileKind::Symlink {
+            return Ok(None);
+        }
+        self.symlink_target(node).map(Some)
     }
 
     fn read_at(
@@ -580,6 +604,53 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
             }
         }
     }
+}
+
+/// Join a symlink's path components (ECMA-167 4/14.16.1) into a `/`-separated
+/// target.
+fn parse_path_components(mut data: &[u8]) -> Result<Vec<u8>> {
+    let mut target = String::new();
+    let mut after_name = false;
+    while !data.is_empty() {
+        let bad = FoldError::Corrupt("udf: malformed symlink");
+        let Some((&[kind, len, _, _], rest)) = data.split_first_chunk::<4>() else {
+            return Err(bad);
+        };
+        let Some((ident, rest)) = rest.split_at_checked(usize::from(len)) else {
+            return Err(bad);
+        };
+        data = rest;
+        let name;
+        let part = match (kind, ident) {
+            // 1 with no identifier and 2 are roots: What came before is moot.
+            (1 | 2, []) => {
+                target.clear();
+                after_name = false;
+                "/"
+            }
+            (3, []) => "..",
+            (4, []) => ".",
+            (5, _) => {
+                name = decode_udf_name(ident)
+                    .filter(|n| !n.is_empty() && !n.contains(['/', '\0']))
+                    .ok_or(bad)?;
+                &name
+            }
+            _ => return Err(bad),
+        };
+        target
+            .try_reserve(part.len() + 1)
+            .map_err(|_| FoldError::Io("udf: out of memory"))?;
+        if after_name {
+            target.push('/');
+        }
+        target.push_str(part);
+        after_name = part != "/";
+    }
+    if target.is_empty() {
+        return Err(FoldError::Corrupt("udf: empty symlink"));
+    }
+    Ok(target.into_bytes())
 }
 
 /// Which partition block each byte of a directory came from: The location a

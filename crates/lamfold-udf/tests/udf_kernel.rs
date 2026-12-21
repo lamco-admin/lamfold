@@ -29,3 +29,30 @@ fn follows_the_kernel_s_continued_allocation_lists() {
         assert!(read(path).unwrap() == want, "{path}");
     }
 }
+
+#[test]
+fn resolves_the_kernel_s_symlinks() {
+    let nov = NoVerifier;
+    let mut cx = SubstrateCtx { verifier: &nov };
+    let mut fs = Udf::open(SliceSource::new(IMG), &mut cx).unwrap();
+    let links = fs.lookup(fs.root(), "links", &mut cx).unwrap().unwrap();
+    for (name, target) in [
+        ("rel", "../readme.txt"),
+        ("abs", "/sub/inner.txt"),
+        ("dir", "../sub"),
+    ] {
+        let node = fs.lookup(links, name, &mut cx).unwrap().unwrap();
+        let got = fs.read_link(node, &mut cx).unwrap().unwrap();
+        assert_eq!(String::from_utf8_lossy(&got), target, "{name}");
+        assert_eq!(
+            fs.metadata(node, &mut cx).unwrap().size,
+            target.len() as u64
+        );
+    }
+    assert_eq!(read("/links/rel").unwrap(), b"udf 512 root file\n");
+    assert_eq!(read("/links/abs").unwrap(), b"udf 512 nested file\n");
+    assert_eq!(
+        read("/links/dir/inner.txt").unwrap(),
+        b"udf 512 nested file\n"
+    );
+}

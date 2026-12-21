@@ -462,3 +462,58 @@ fn a_lookup_reads_only_the_entry_it_names() {
     assert_eq!(reads.get(), 2);
     assert!(fs.lookup(fs.root(), "none", &mut cx).unwrap().is_none());
 }
+
+// Symbolic links.
+
+const SYMLINK: u8 = 12;
+
+/// The target of a link whose path components are `data`.
+fn link_target(data: &[u8]) -> Result<Vec<u8>, FoldError> {
+    let mut v = Vol::new(2048);
+    v.dir(ROOT, &[(&latin("l"), 2)]);
+    v.fe(2, SYMLINK, INLINE, data.len() as u64, data);
+    let nov = NoVerifier;
+    let mut cx = SubstrateCtx { verifier: &nov };
+    let mut fs = open(&v.img)?;
+    let node = fs.lookup(fs.root(), "l", &mut cx)?.unwrap();
+    Ok(fs.read_link(node, &mut cx)?.unwrap())
+}
+
+/// A path component (ECMA-167 4/14.16.1).
+fn component(kind: u8, name: &[u8]) -> Vec<u8> {
+    let mut c = vec![kind, name.len() as u8, 0, 0];
+    c.extend_from_slice(name);
+    c
+}
+
+#[test]
+fn path_components_become_a_target() {
+    let all = [
+        component(2, b""),
+        component(4, b""),
+        component(3, b""),
+        component(5, b"\x08a"),
+        component(5, b"\x10\x65\xe5"),
+    ]
+    .concat();
+    assert_eq!(link_target(&all).unwrap(), "/./../a/\u{65e5}".as_bytes());
+    assert_eq!(link_target(&component(1, b"")).unwrap(), b"/");
+}
+
+#[test]
+fn a_malformed_link_is_refused() {
+    for bad in [
+        component(5, b"\x08a/b"),
+        component(5, b"\x08a\0"),
+        component(5, b""),
+        component(9, b""),
+        component(5, b"\x08abc")[..5].to_vec(),
+        vec![5, 0],
+        Vec::new(),
+    ] {
+        assert!(
+            matches!(link_target(&bad), Err(FoldError::Corrupt(_))),
+            "{bad:?}"
+        );
+    }
+}
