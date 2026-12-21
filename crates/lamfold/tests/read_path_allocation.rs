@@ -126,8 +126,8 @@ fn read(claimed: u64, real: u64, fail_after_real: bool) -> (Result<Vec<u8>>, usi
 fn the_buffer_follows_the_data_not_the_claim() {
     const SMALL: usize = 8 << 20;
 
-    // A claim at the cap, a file that ends at once: An error or a short read,
-    // and no allocation near the claim.
+    // A claim at the cap, a file that ends at once: An error, and no allocation
+    // near the claim.
     let (out, largest) = read(MAX_BOOT_FILE_BYTES, 4096, true);
     assert!(out.is_err());
     assert!(
@@ -135,10 +135,14 @@ fn the_buffer_follows_the_data_not_the_claim() {
         "largest request {largest} for a 4 KiB file"
     );
 
-    // The same claim where the frontend says end-of-file: The short data comes back.
+    // The same claim where the frontend says end-of-file: A file that stops
+    // short of its size is corrupt, whole or not at all.
     let (out, largest) = read(MAX_BOOT_FILE_BYTES, 4096, false);
-    let out = out.expect("short file reads");
-    assert_eq!(out.len(), 4096);
+    assert!(
+        matches!(out, Err(FoldError::Corrupt("read_path: file ends early"))),
+        "{:?}",
+        out.map(|v| v.len())
+    );
     assert!(
         largest < SMALL,
         "largest request {largest} for a 4 KiB file"
@@ -156,6 +160,10 @@ fn the_buffer_follows_the_data_not_the_claim() {
     let out = out.expect("honest file reads");
     assert_eq!(out.len(), size);
     assert!(out.iter().enumerate().all(|(i, &b)| b == (i % 251) as u8));
+
+    // One byte short is as corrupt as most of the file missing.
+    let (out, _) = read(size as u64, size as u64 - 1, false);
+    assert!(matches!(out, Err(FoldError::Corrupt(_))));
 
     // An empty file.
     let (out, _) = read(0, 0, true);

@@ -35,6 +35,11 @@ crate keeps its own changelog.
 
 ### Fixed
 
+- `read_path` returns `FoldError::Corrupt` for a file that ends before the size
+  its metadata records, where it returned the shorter data as success. None of
+  the frontends ends a whole file early on purpose, so a caller got a cut-off
+  kernel or initrd with no error. A caller that wants what's there reads with
+  `FoldFrontend::read_at`.
 - `BlockCache::insert` of a block too large to keep drops what was held under
   that key, where it went on serving the old bytes.
 - `BlockCache` eviction is O(log n). It walked every entry to find the oldest,

@@ -69,14 +69,16 @@ where
 const READ_STEP: usize = 1 << 20;
 
 /// Read a whole file by path (symlinks followed), bounded by the substrate read
-/// cap. Errors with [`FoldError::IsDirectory`] if the path is a directory.
+/// cap. Errors with [`FoldError::IsDirectory`] if the path is a directory, and
+/// with [`FoldError::Corrupt`] if the file ends before the size its metadata
+/// records: What comes back is the whole file or an error, never a prefix of a
+/// kernel or an initrd.
 ///
 /// The size comes from the image and a hostile one can claim the whole cap while
 /// holding a few kilobytes, so the buffer isn't sized from it: It grows as the
 /// frontend produces bytes (doubling, never past the claim or the cap), and an
 /// allocation that fails is [`FoldError::Io`] rather than an abort. Memory used
-/// is therefore at most twice the bytes the file really yields. A file that ends
-/// before its claimed size returns what it has.
+/// is therefore at most twice the bytes the file really yields.
 pub fn read_path<S, F>(fs: &mut F, cx: &mut SubstrateCtx<'_>, path: &str) -> Result<Vec<u8>>
 where
     S: BlockSource,
@@ -98,7 +100,7 @@ where
             .ok_or(FoldError::Corrupt("read_path: buffer window"))?;
         let n = fs.read_at(node, done as u64, window, cx)?;
         if n == 0 {
-            break;
+            return Err(FoldError::Corrupt("read_path: file ends early"));
         }
         done += n;
     }
