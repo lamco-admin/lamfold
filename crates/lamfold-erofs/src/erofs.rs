@@ -24,7 +24,7 @@ use crate::extent_cache::{ExtentCache, IndexWindow};
 use crate::pcluster::{decode_extent, zeroed_buffer, DecodeContext};
 use crate::policy::{CompressionAlgorithm, ReadPolicy};
 use crate::xattr::{find_external_data, Area, ExternalData, InlineXattrs, XattrAreas};
-use crate::zmap::{Cursor, Extent, Origin, ZGeometry, LC_PLAIN};
+use crate::zmap::{Cursor, Extent, Origin, ZGeometry, LC_PLAIN, PCLUSTER_MAX_ENCODED};
 
 const SUPER_OFFSET: u64 = 1024;
 /// Block sizes run from 512 bytes. erofs-utils accepts up to a limit it is built
@@ -114,6 +114,11 @@ const MAX_SYMLINK_BYTES: u64 = 64 << 10;
 /// Directory data is read and parsed this many bytes at a time. A multiple of
 /// every block size, so each window holds whole directory blocks.
 const DIR_WINDOW: u64 = 64 << 10;
+
+/// Compressed bytes one call may read beyond the share its output earns. An
+/// extent encodes to at most 1 MiB, so this covers the partly wanted extents at
+/// either end of a read, and short ones such as a file's tail.
+const ENCODED_FLOOR: u64 = 16 * PCLUSTER_MAX_ENCODED;
 /// Parsed inodes kept; the map is cleared when it fills, since a parse is two
 /// small reads.
 const INODE_CACHE_MAX: usize = 16 << 10;
@@ -177,6 +182,10 @@ pub struct Erofs<S: BlockSource> {
     decoded_in_call: u64,
     /// The pclusters counted in `decoded_in_call`, as `(nid, start, length)`.
     charged: BTreeSet<(u64, u64, u64)>,
+    /// Bytes this call has asked of compressed files.
+    asked_in_call: u64,
+    /// Compressed bytes this call has read to serve them.
+    encoded_in_call: u64,
     /// MicroLZMA window from `z_erofs_lzma_cfgs`, parsed once at open. `None` when
     /// the volume declares no LZMA or an unvalidated config `format`, which makes
     /// any LZMA-head inode surface a clean `Unsupported` rather than a guess.
@@ -253,19 +262,34 @@ impl<S: BlockSource> Erofs<S> {
     fn reset_budget(&mut self) {
         self.decoded_in_call = 0;
         self.charged.clear();
+        self.asked_in_call = 0;
+        self.encoded_in_call = 0;
     }
 
     /// Count the pcluster `ext` of `nid` against the call's decode budget, once
     /// per call and whether or not it's cached, so the cache can't decide
     /// whether a read fits. The metabox is metadata and isn't counted.
+    ///
+    /// The compressed bytes are held in proportion to the bytes asked for.
+    /// Extent records can put every output byte in an extent of its own, each
+    /// over 1 MiB of compressed data, so a small image could otherwise cost a
+    /// megabyte of device reads per byte of file. A real extent covers at least a
+    /// block, which gives the ratio.
     fn charge(&mut self, nid: u64, ext: &Extent) -> Result<()> {
-        let max = self.policy.max_decoded_bytes_per_call;
-        if max == u64::MAX
-            || self.metabox.is_some_and(|(metabox, _)| metabox == nid)
+        if self.metabox.is_some_and(|(metabox, _)| metabox == nid)
             || !self.charged.insert((nid, ext.la, ext.llen))
         {
             return Ok(());
         }
+        self.encoded_in_call = self.encoded_in_call.saturating_add(ext.plen);
+        let per_byte = PCLUSTER_MAX_ENCODED / self.block_size.max(1);
+        let earned = self.asked_in_call.saturating_mul(per_byte);
+        if self.encoded_in_call > ENCODED_FLOOR.saturating_add(earned) {
+            return Err(FoldError::Corrupt(
+                "erofs: extents hold far more compressed data than they return",
+            ));
+        }
+        let max = self.policy.max_decoded_bytes_per_call;
         self.decoded_in_call = self.decoded_in_call.saturating_add(ext.llen);
         if self.decoded_in_call > max {
             return Err(FoldError::FileTooLarge {
@@ -760,6 +784,7 @@ impl<S: BlockSource> Erofs<S> {
             ));
         }
         let geo = self.z_geometry(nid)?;
+        self.asked_in_call = self.asked_in_call.saturating_add(end - off);
         let mut p = off;
         while p < end {
             let mut cursor = self.inode(nid)?.zcursor;
@@ -1039,6 +1064,8 @@ impl<S: BlockSource> Erofs<S> {
             policy,
             decoded_in_call: 0,
             charged: BTreeSet::new(),
+            asked_in_call: 0,
+            encoded_in_call: 0,
             index: IndexWindow::default(),
             lzma_dict_size: None,
             xattr_areas: XattrAreas {

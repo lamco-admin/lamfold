@@ -202,6 +202,10 @@ All notable changes to lamfold-erofs are documented here. The format is based on
 
 ### Security
 
+- A call reads no more compressed data than its output earns: 16 MiB, plus
+  1 MiB per block asked of compressed files. Extent records could put every
+  byte of a file in an extent of its own over one 1 MiB pcluster, so a read of
+  200 bytes read 200 MiB from the device. Such a read is now `Corrupt`.
 - **Composefs files whose data lives in the object store no longer read as
   zeros.** A composefs image stores such a file as an inode of the right size with
   no data blocks and marks it `overlay.metacopy` (`trusted.` or `user.`), with the

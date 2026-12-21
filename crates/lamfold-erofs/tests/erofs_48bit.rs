@@ -515,3 +515,41 @@ fn an_inode_with_reserved_format_bits_is_unsupported() {
         "{r:?}"
     );
 }
+
+/// `n` plain extents of one byte each, all over the same 1 MiB pcluster.
+fn one_byte_extents_volume(n: u32) -> Vec<u8> {
+    let mut b = Builder::new(12, 2, INCOMPAT_48BIT, Vec::new());
+    let blk = u64::from(b.data_blocks(&vec![7u8; (1 << 20) + 5]));
+    let pa = blk * 4096 + 5;
+    let mut records = Vec::new();
+    for la in 0..n {
+        let mut r = [0u8; 16];
+        put(&mut r, 0, &(1u32 << 20).to_le_bytes());
+        put(&mut r, 4, &(pa as u32).to_le_bytes());
+        put(&mut r, 12, &la.to_le_bytes());
+        records.extend_from_slice(&r);
+    }
+    let f = b.ext_file(u64::from(n), 16, n, 0, 0, &records);
+    let root = b.directory(None, &[("f", f, 1)]);
+    b.root_nid = root;
+    b.finish()
+}
+
+#[test]
+fn hand_built_tiny_extents_over_a_large_pcluster_cost_bounded_reads() {
+    let img = one_byte_extents_volume(200);
+    let (src, bytes) = counting_source::CountingSource::new(&img);
+    with_cx(|cx| {
+        let mut fs = Erofs::open(src, cx).unwrap();
+        let f = fs.lookup(fs.root(), "f", cx).unwrap().unwrap();
+        let mut buf = [0u8; 200];
+        // The second call finds extents in the cache and must answer the same.
+        for _ in 0..2 {
+            let before = bytes.get();
+            let got = fs.read_at(f, 0, &mut buf, cx);
+            assert!(matches!(got, Err(FoldError::Corrupt(_))), "{got:?}");
+            // 16 MiB, plus 256 per byte asked of 4 KiB blocks, plus the index.
+            assert!(bytes.get() - before < 17 << 20, "{}", bytes.get() - before);
+        }
+    });
+}
