@@ -39,6 +39,12 @@ A superblock that contradicts itself or points outside the file system is
 `mksquashfs` images, including a 600 MiB sparse file larger than lamfold's
 whole-file read cap. `#![forbid(unsafe_code)]`.
 
+## An image inside a larger file
+
+`SquashFs::open_at(src, offset, policy)` mounts an image that starts `offset`
+bytes into `src`, such as the file system after an AppImage's runtime. Nothing
+before the offset is read. Finding the offset is up to the caller.
+
 ## Names and the shape of the tree
 
 A listing that holds `.`, `..`, a name with `/` or NUL, a name over 256 bytes or
