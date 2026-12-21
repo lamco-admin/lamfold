@@ -9,6 +9,10 @@ pub(crate) const SUPERBLOCK_LEN: u64 = 96;
 pub(crate) const MAGIC: u32 = 0x7371_7368; // "hsqs"
 /// The start of a table the image doesn't have.
 const NO_TABLE: u64 = u64::MAX;
+/// The flag that says a compressor options block follows the superblock.
+const HAS_OPTIONS: u16 = 0x0400;
+/// The options block of an xz image: A stored metadata block of 8 bytes.
+pub(crate) const XZ_OPTIONS_LEN: usize = 10;
 
 pub(crate) struct Superblock {
     pub(crate) codec: Codec,
@@ -17,8 +21,33 @@ pub(crate) struct Superblock {
     pub(crate) bytes_used: u64,
     pub(crate) inodes: u64,
     pub(crate) directories: u64,
-    /// Where the fragment table's pointers start.
+    /// Where the fragment table's pointers start, and how many fragments there
+    /// are.
     pub(crate) fragments: u64,
+    pub(crate) fragment_count: u32,
+    /// Entries of the id table, which every inode indexes.
+    pub(crate) ids: u16,
+    /// Whether an xz options block has to be checked.
+    pub(crate) has_xz_options: bool,
+}
+
+/// The largest dictionary an xz stream of this volume needs: No block is longer
+/// than the block size, and a metadata block is 8 KiB whatever that is.
+pub(crate) fn max_dictionary(block_size: u32) -> u32 {
+    block_size.max(META_MAX as u32)
+}
+
+/// Check the dictionary size an xz options block states: Not zero, no more than
+/// a block needs, and `2^n` or `2^n + 2^(n-1)` as the format requires.
+pub(crate) fn check_xz_options(block: &[u8; XZ_OPTIONS_LEN], block_size: u32) -> Result<()> {
+    let dictionary = le_u32(block, 2)?;
+    let shape = dictionary
+        .checked_shr(dictionary.trailing_zeros())
+        .is_some_and(|odd| odd == 1 || odd == 3);
+    if le_u16(block, 0)? != 0x8008 || !shape || dictionary > max_dictionary(block_size) {
+        return Err(FoldError::Corrupt("squashfs: bad xz compressor options"));
+    }
+    Ok(())
 }
 
 /// Whether `count` u64 pointers starting at `at` lie between the superblock and
@@ -102,6 +131,9 @@ impl Superblock {
             inodes,
             directories,
             fragments,
+            fragment_count,
+            ids,
+            has_xz_options: codec == Codec::Xz && le_u16(sb, 24)? & HAS_OPTIONS != 0,
         })
     }
 }

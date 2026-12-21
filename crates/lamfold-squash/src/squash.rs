@@ -23,13 +23,15 @@ use crate::fields::{le_u32, le_u64};
 use crate::inode::{read_inode, Body, Inode, NO_FRAGMENT};
 use crate::node::Class;
 use crate::policy::ReadPolicy;
-use crate::superblock::{Superblock, MAGIC, SUPERBLOCK_LEN};
+use crate::superblock::{check_xz_options, Superblock, MAGIC, SUPERBLOCK_LEN, XZ_OPTIONS_LEN};
 use crate::tree::DirectoryTree;
 
 struct Tables {
     inodes: u64,
     directories: u64,
     fragments: u64,
+    fragment_count: u32,
+    ids: u16,
     /// `bytes_used`: Nothing of the file system is stored past it.
     end: u64,
 }
@@ -83,6 +85,11 @@ impl<S: BlockSource> SquashFs<S> {
         }
         src.read_at(0, &mut sb)?;
         let sb = Superblock::parse(&sb, src.len())?;
+        if sb.has_xz_options {
+            let mut options = [0u8; XZ_OPTIONS_LEN];
+            src.read_at(SUPERBLOCK_LEN, &mut options)?;
+            check_xz_options(&options, sb.block_size)?;
+        }
         let mut me = SquashFs {
             blocks: DecodedBlocks::new(src, &sb, &policy),
             root: sb.root,
@@ -90,6 +97,8 @@ impl<S: BlockSource> SquashFs<S> {
                 inodes: sb.inodes,
                 directories: sb.directories,
                 fragments: sb.fragments,
+                fragment_count: sb.fragment_count,
+                ids: sb.ids,
                 end: sb.bytes_used,
             },
             policy,
@@ -123,7 +132,7 @@ impl<S: BlockSource> SquashFs<S> {
             offset: (inode_ref & 0xFFFF) as usize,
             end: self.tables.directories,
         };
-        read_inode(&mut self.blocks, cursor)
+        read_inode(&mut self.blocks, cursor, self.tables.ids)
     }
 
     fn inode(&mut self, node: NodeId) -> Result<Inode> {
@@ -209,6 +218,9 @@ impl<S: BlockSource> SquashFs<S> {
     fn fragment(&mut self, index: u32) -> Result<(u64, u32)> {
         // The fragment table is an array of u64 pointers to metadata blocks of
         // 16-byte fragment entries (512 per 8 KiB block).
+        if index >= self.tables.fragment_count {
+            return Err(FoldError::Corrupt("squashfs: fragment index out of range"));
+        }
         let group = u64::from(index / 512);
         let entries = match self.fragment_pointer {
             Some((g, p)) if g == group => p,

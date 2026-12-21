@@ -6,11 +6,11 @@
 
 use alloc::vec::Vec;
 
-use lamfold::{decode_into, BlockSource, Codec, FoldError, Result};
+use lamfold::{decode_into_with_dict_limit, BlockSource, Codec, FoldError, Result};
 
 use crate::block_cache::{Block, BlockCache};
 use crate::policy::ReadPolicy;
-use crate::superblock::Superblock;
+use crate::superblock::{max_dictionary, Superblock};
 
 /// Most bytes a metadata block holds once decoded.
 pub(crate) const META_MAX: usize = 8192;
@@ -86,7 +86,8 @@ impl<S: BlockSource> DecodedBlocks<S> {
 
     fn decode(&self, capacity: usize) -> Result<Vec<u8>> {
         let mut out = buffer(capacity)?;
-        let n = decode_into(self.codec, &self.stored, &mut out)?;
+        let dictionary = max_dictionary(self.block_size) as usize;
+        let n = decode_into_with_dict_limit(self.codec, &self.stored, &mut out, dictionary)?;
         out.truncate(n);
         Ok(out)
     }

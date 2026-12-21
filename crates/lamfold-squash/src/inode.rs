@@ -41,15 +41,20 @@ pub(crate) struct Inode {
     pub(crate) body: Body,
 }
 
-/// Read the fixed part of the inode at `cursor`.
+/// Read the fixed part of the inode at `cursor`, on a volume with `ids` entries
+/// in its id table.
 pub(crate) fn read_inode<S: BlockSource>(
     blocks: &mut DecodedBlocks<S>,
     mut cursor: MetaCursor,
+    ids: u16,
 ) -> Result<Inode> {
     let mut head = [0u8; 16];
     blocks.read_metadata(&mut cursor, &mut head)?;
     let itype = le_u16(&head, 0)?;
     let class = Class::of_type(itype)?;
+    if le_u16(&head, 4)? >= ids || le_u16(&head, 6)? >= ids {
+        return Err(FoldError::Corrupt("squashfs: owner index out of range"));
+    }
     let mut b = [0u8; 40];
     let len = match itype {
         1 => 16,

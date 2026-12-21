@@ -62,7 +62,10 @@ when a request first needs them and kept in caches bounded by bytes, and
 | Data blocks in one file | 16,777,216 |
 | Directories walked into | 1,048,576 |
 
-Each cache also keeps the block used last, whatever its cap.
+Each cache also keeps the block used last, whatever its cap. An xz block may
+declare no more dictionary than the block size (8 KiB for smaller blocks), so a
+decoder's window is bounded by the volume and not by the stream. Images whose xz
+streams declare more, which the format doesn't allow, are refused.
 
 ## Compression features
 

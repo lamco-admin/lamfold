@@ -39,6 +39,12 @@ All notable changes to lamfold-squash are documented here. The format is based o
 - **A directory could list itself or an ancestor,** which gave a caller that
   walks the tree endless paths. Each directory may be listed by one entry of one
   parent, and an entry's type has to match its inode.
+- **An xz block may declare no more dictionary than the volume's blocks need**
+  (the block size, or 8 KiB if that is larger), where it could declare 64 MiB.
+  A compressor options block that states a dictionary of zero, a larger one or
+  an impossible one is `Corrupt` at open.
+- A fragment index is checked against the fragment count, and an inode's owner
+  and group indexes against the id count.
 - A listing shorter than its inode says was returned without its missing
   entries.
 - **The superblock is checked before anything is read through it.** Only version
