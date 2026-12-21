@@ -13,7 +13,6 @@
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
 
 use lamfold::{
@@ -38,6 +37,13 @@ const FT_DIRECTORY: u8 = 4;
 const FT_REGULAR: u8 = 5;
 const FT_SYMLINK: u8 = 12;
 const MAX_VDS_SECTORS: u32 = 64;
+/// The logical block sizes UDF volumes are written with.
+const BLOCK_SIZES: [u32; 4] = [2048, 512, 1024, 4096];
+/// A directory is read whole, so what it claims is capped before any of it is.
+const MAX_DIR_BYTES: u64 = 64 << 20;
+/// Overlapping extents can repeat one block, so the byte cap alone doesn't
+/// bound how many entries a small image lists.
+const MAX_DIR_ENTRIES: usize = 1 << 20;
 
 #[derive(Clone, Copy)]
 struct Extent {
@@ -76,7 +82,7 @@ impl<S: BlockSource> Udf<S> {
         if off + u64::from(self.block_size) > self.src.len() {
             return Err(FoldError::Corrupt("udf: block past end of source"));
         }
-        let mut b = vec![0u8; self.block_size as usize];
+        let mut b = zeroed(self.block_size as usize)?;
         self.src.read_at(off, &mut b)?;
         Ok(b)
     }
@@ -86,14 +92,15 @@ impl<S: BlockSource> Udf<S> {
         self.read_block(address_in_partition(self.partition_start, lbn)?)
     }
 
-    fn intern(&mut self, fe_lbn: u32, inode: UdfInode) -> NodeId {
+    fn intern(&mut self, fe_lbn: u32, inode: UdfInode) -> Result<NodeId> {
         if let Some(&id) = self.by_lbn.get(&fe_lbn) {
-            return id;
+            return Ok(id);
         }
         let id = self.nodes.len() as NodeId;
+        reserve(&mut self.nodes, 1)?;
         self.nodes.push(inode);
         self.by_lbn.insert(fe_lbn, id);
-        id
+        Ok(id)
     }
 
     fn inode(&self, node: NodeId) -> Result<UdfInode> {
@@ -144,7 +151,10 @@ impl<S: BlockSource> Udf<S> {
                 let bytes = buf
                     .get(ad_off..end)
                     .ok_or(FoldError::Corrupt("udf: inline data out of bounds"))?;
-                FileData::Inline(bytes.to_vec())
+                let mut inline = Vec::new();
+                reserve(&mut inline, bytes.len())?;
+                inline.extend_from_slice(bytes);
+                FileData::Inline(inline)
             }
             0 => self.parse_extents(&buf, ad_off, l_ad, 8)?,
             1 => self.parse_extents(&buf, ad_off, l_ad, 16)?,
@@ -177,6 +187,7 @@ impl<S: BlockSource> Udf<S> {
             "udf: allocation descriptors out of bounds",
         ))?;
         let mut ex = Vec::new();
+        reserve(&mut ex, ads.len() / stride)?;
         for c in ads.chunks_exact(stride) {
             let raw = u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
             let len = raw & 0x3FFF_FFFF;
@@ -223,33 +234,39 @@ impl<S: BlockSource> Udf<S> {
         Ok(u64::from(block) * u64::from(self.block_size))
     }
 
-    /// Read a whole file/directory's bytes (inline, or by reading its extents),
-    /// capped to the inode's information length.
-    fn read_all(&mut self, inode: &UdfInode) -> Result<Vec<u8>> {
+    /// Read a whole directory's data, which must cover the size it claims.
+    fn read_directory(&mut self, inode: &UdfInode) -> Result<Vec<u8>> {
+        if inode.size > MAX_DIR_BYTES {
+            return Err(FoldError::FileTooLarge {
+                size: inode.size,
+                max: MAX_DIR_BYTES,
+            });
+        }
+        let total = checked_full_read_len(inode.size)?;
+        let mut out = Vec::new();
+        reserve(&mut out, total)?;
         match &inode.data {
-            FileData::Inline(b) => Ok(b.clone()),
+            FileData::Inline(b) => out.extend_from_slice(b),
             FileData::Extents(ex) => {
-                let total = checked_full_read_len(inode.size)?;
-                let mut out = Vec::with_capacity(total);
                 for e in ex {
-                    if out.len() >= total {
+                    let start = out.len();
+                    if start >= total {
                         break;
                     }
-                    let take = core::cmp::min(e.len as usize, total - out.len());
-                    match e.lbn {
-                        Some(lbn) => {
-                            let at = self.extent_offset(lbn)?;
-                            let mut chunk = vec![0u8; take];
-                            self.src.read_at(at, &mut chunk)?;
-                            out.extend_from_slice(&chunk);
-                        }
-                        None => out.resize(out.len() + take, 0),
-                    }
+                    let take = core::cmp::min(e.len as usize, total - start);
+                    let lbn = e
+                        .lbn
+                        .ok_or(FoldError::Corrupt("udf: unrecorded extent in a directory"))?;
+                    let at = self.extent_offset(lbn)?;
+                    out.resize(start + take, 0);
+                    self.src.read_at(at, &mut out[start..])?;
                 }
-                out.truncate(total);
-                Ok(out)
             }
         }
+        if out.len() < total {
+            return Err(FoldError::Corrupt("udf: directory extents end early"));
+        }
+        Ok(out)
     }
 }
 
@@ -314,9 +331,12 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
             partition_start.ok_or(FoldError::Corrupt("udf: no Partition Descriptor"))?;
         let (lbs, fsd_lb) = lvd.ok_or(FoldError::Corrupt("udf: no Logical Volume Descriptor"))?;
         me.partition_start = partition_start;
-        if lbs != 0 {
-            me.block_size = lbs;
+        if !BLOCK_SIZES.contains(&lbs) {
+            return Err(FoldError::Unsupported(
+                "udf: unsupported logical block size",
+            ));
         }
+        me.block_size = lbs;
 
         // File Set Descriptor → root directory ICB.
         let fsd = me.read_descriptor(fsd_lb)?;
@@ -326,7 +346,7 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
         verify_tag(&fsd, TAG_FILE_SET, fsd_lb)?;
         let root_icb_lb = le_u32(&fsd, 404)?; // Root Directory ICB long_ad
         let root = me.read_fe(root_icb_lb)?;
-        me.intern(root_icb_lb, root); // node 0
+        me.intern(root_icb_lb, root)?; // node 0
         Ok(me)
     }
 
@@ -352,13 +372,19 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
         if inode.kind != FileKind::Directory {
             return Err(FoldError::NotDirectory);
         }
-        let data = self.read_all(&inode)?;
-        let fids = parse_fids(&data, |p| self.block_of(&inode, p))?;
-        let mut out = Vec::with_capacity(fids.len());
+        let data = self.read_directory(&inode)?;
+        let fids = parse_fids(&data, MAX_DIR_ENTRIES, |p| self.block_of(&inode, p))?;
+        let mut out = Vec::new();
+        reserve(&mut out, fids.len())?;
         for (name, child_lbn) in fids {
-            let child = self.read_fe(child_lbn)?;
-            let kind = child.kind;
-            let node = self.intern(child_lbn, child);
+            let node = match self.by_lbn.get(&child_lbn) {
+                Some(&node) => node,
+                None => {
+                    let child = self.read_fe(child_lbn)?;
+                    self.intern(child_lbn, child)?
+                }
+            };
+            let kind = self.inode(node)?.kind;
             out.push(DirEntry { name, node, kind });
         }
         Ok(out)
@@ -431,6 +457,20 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
     }
 }
 
+/// Room for `n` more items, reporting failure instead of aborting: The sizes
+/// asked for come from the image.
+fn reserve<T>(v: &mut Vec<T>, n: usize) -> Result<()> {
+    v.try_reserve(n)
+        .map_err(|_| FoldError::Io("udf: out of memory"))
+}
+
+fn zeroed(len: usize) -> Result<Vec<u8>> {
+    let mut v = Vec::new();
+    reserve(&mut v, len)?;
+    v.resize(len, 0);
+    Ok(v)
+}
+
 /// Both operands come from the image, so a hostile volume can make the sum wrap.
 fn address_in_partition(partition_start: u32, block: u32) -> Result<u32> {
     partition_start
@@ -490,12 +530,16 @@ fn crc16(data: &[u8]) -> u16 {
 /// Parse File Identifier Descriptors over a directory's data, returning
 /// (name, child File Entry block) for each non-parent, non-deleted entry.
 /// `block_of` says which partition block a byte of that data came from.
-fn parse_fids(data: &[u8], block_of: impl Fn(usize) -> Option<u32>) -> Result<Vec<(String, u32)>> {
+fn parse_fids(
+    data: &[u8],
+    max_entries: usize,
+    block_of: impl Fn(usize) -> Option<u32>,
+) -> Result<Vec<(String, u32)>> {
     let mut out = Vec::new();
     let mut p = 0;
     while p + 38 <= data.len() {
         if le_u16(data, p)? != TAG_FID {
-            break;
+            return Err(FoldError::Corrupt("udf: expected a File Identifier"));
         }
         let fc = data[p + 18]; // FileCharacteristics: bit2 deleted, bit3 parent
         let l_fi = data[p + 19] as usize;
@@ -515,6 +559,12 @@ fn parse_fids(data: &[u8], block_of: impl Fn(usize) -> Option<u32>) -> Result<Ve
         verify_tag(described, TAG_FID, location)?;
         if fc & 0x08 == 0 && fc & 0x04 == 0 {
             if let Some(name) = decode_udf_name(fi).filter(|n| is_file_name(n)) {
+                if out.len() >= max_entries {
+                    return Err(FoldError::Unsupported(
+                        "udf: directory has too many entries",
+                    ));
+                }
+                reserve(&mut out, 1)?;
                 out.push((name, icb_lbn));
             }
         }
@@ -568,4 +618,35 @@ fn le_u64(b: &[u8], o: usize) -> Result<u64> {
         .and_then(|s| s.try_into().ok())
         .map(u64::from_le_bytes)
         .ok_or(FoldError::Corrupt("udf: truncated u64"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    /// A File Identifier for an empty-named deleted entry, or a live one.
+    fn fid(name: u8) -> Vec<u8> {
+        let mut d = vec![0u8; 40];
+        d[0] = 1; // TAG_FID, little-endian
+        d[1] = 1;
+        d[10] = 24;
+        d[19] = 2;
+        d[38] = 8;
+        d[39] = name;
+        let crc = crc16(&d[16..]).to_le_bytes();
+        d[8..10].copy_from_slice(&crc);
+        d[4] = d[..16].iter().fold(0, |a, &b| a.wrapping_add(b));
+        d
+    }
+
+    #[test]
+    fn a_listing_stops_at_the_entry_cap() {
+        let data: Vec<u8> = [fid(b'a'), fid(b'b'), fid(b'c')].concat();
+        assert_eq!(parse_fids(&data, 3, |_| Some(0)).unwrap().len(), 3);
+        assert!(matches!(
+            parse_fids(&data, 2, |_| Some(0)),
+            Err(FoldError::Unsupported(_))
+        ));
+    }
 }

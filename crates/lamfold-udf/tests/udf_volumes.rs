@@ -239,3 +239,55 @@ fn hostile_names_are_not_listed() {
     v.file(2, b"alpha");
     assert_eq!(names(&v.img, "/").unwrap(), ["good"]);
 }
+
+// Sizes the image claims.
+
+const LONG: u16 = 1;
+
+/// A long_ad of `len` bytes at partition block `lbn`.
+fn long_ad(len: u32, lbn: u32) -> [u8; 16] {
+    let mut a = [0u8; 16];
+    put32(&mut a, 0, len);
+    put32(&mut a, 4, lbn);
+    a
+}
+
+#[test]
+fn an_impossible_block_size_is_refused() {
+    for lbs in [0u32, 1234, 8192, 1 << 30] {
+        let mut v = one_file(2048);
+        v.volume(lbs, &[type1()]);
+        assert!(
+            matches!(open(&v.img).err(), Some(FoldError::Unsupported(m)) if m.contains("block size")),
+            "{lbs}"
+        );
+    }
+}
+
+#[test]
+fn an_oversized_directory_is_refused_before_it_is_read() {
+    let mut v = Vol::new(2048);
+    let size = (64 << 20) + 1;
+    v.fe(ROOT, DIR, LONG, size, &long_ad(2048, 3));
+    assert!(matches!(
+        names(&v.img, "/"),
+        Err(FoldError::FileTooLarge { max, .. }) if max == 64 << 20
+    ));
+}
+
+#[test]
+fn a_directory_its_extents_do_not_cover_is_refused() {
+    let entry = fid(&latin("a"), 2, 3);
+    let mut unrecorded = long_ad(entry.len() as u32, 3);
+    put32(&mut unrecorded, 0, entry.len() as u32 | 1 << 30);
+    for (size, ad) in [
+        (100_000, long_ad(entry.len() as u32, 3)),
+        (entry.len() as u64, unrecorded),
+    ] {
+        let mut v = Vol::new(2048);
+        v.fe(ROOT, DIR, LONG, size, &ad);
+        v.put(3, &entry);
+        v.file(2, b"alpha");
+        assert!(matches!(names(&v.img, "/"), Err(FoldError::Corrupt(_))));
+    }
+}
