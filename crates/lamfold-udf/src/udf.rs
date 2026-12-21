@@ -12,7 +12,6 @@
 //! sized by the image are capped and allocated fallibly.
 
 use alloc::collections::BTreeMap;
-use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -93,7 +92,7 @@ pub struct Udf<S: BlockSource> {
     by_lbn: BTreeMap<u32, NodeId>,
     /// The data location of the node read last, so that reading a file in
     /// pieces walks its allocation list once.
-    loaded: Option<(NodeId, Rc<FileData>)>,
+    loaded: Option<(NodeId, FileData)>,
 }
 
 /// An Anchor Volume Descriptor Pointer, and the block size it was found with.
@@ -196,17 +195,23 @@ impl<S: BlockSource> Udf<S> {
         self.intern(node)
     }
 
-    /// Where a node's data is.
-    fn data(&mut self, node: NodeId) -> Result<Rc<FileData>> {
-        if let Some((id, data)) = &self.loaded {
-            if *id == node {
-                return Ok(Rc::clone(data));
+    /// Run `f` with where a node's data is. The location is kept for the next
+    /// call on the same node, and a `Send` type can't share it, so it's lent.
+    fn with_data<R>(
+        &mut self,
+        node: NodeId,
+        f: impl FnOnce(&mut Self, &FileData) -> Result<R>,
+    ) -> Result<R> {
+        let data = match self.loaded.take() {
+            Some((id, data)) if id == node => data,
+            _ => {
+                let fe = self.read_fe(self.node(node)?.lbn)?;
+                self.file_data(&fe)?
             }
-        }
-        let fe = self.read_fe(self.node(node)?.lbn)?;
-        let data = Rc::new(self.file_data(&fe)?);
-        self.loaded = Some((node, Rc::clone(&data)));
-        Ok(data)
+        };
+        let result = f(self, &data);
+        self.loaded = Some((node, data));
+        result
     }
 
     /// Read the File Entry (tag 261) or Extended File Entry (tag 266) at
@@ -341,22 +346,25 @@ impl<S: BlockSource> Udf<S> {
     }
 
     fn symlink_target(&mut self, node: NodeId) -> Result<Vec<u8>> {
-        let data = self.data(node)?;
         let size = self.node(node)?.size;
-        let bytes = self.read_whole(size, MAX_SYMLINK_BYTES, &data)?;
+        let bytes = self.with_data(node, |me, data| {
+            me.read_whole(size, MAX_SYMLINK_BYTES, data)
+        })?;
         parse_path_components(&bytes)
     }
 
     /// A directory's names and the File Entry block each one points at, from
     /// the directory's own data.
     fn entries(&mut self, dir: NodeId) -> Result<Vec<(String, u32)>> {
-        let data = self.data(dir)?;
         let node = self.node(dir)?;
-        if node.kind != FileKind::Directory {
-            return Err(FoldError::NotDirectory);
-        }
-        let bytes = self.read_whole(node.size, MAX_DIR_BYTES, &data)?;
-        let blocks = BlockMap::new(node.lbn, &data, self.block_size)?;
+        let block_size = self.block_size;
+        let (bytes, blocks) = self.with_data(dir, |me, data| {
+            if node.kind != FileKind::Directory {
+                return Err(FoldError::NotDirectory);
+            }
+            let bytes = me.read_whole(node.size, MAX_DIR_BYTES, data)?;
+            Ok((bytes, BlockMap::new(node.lbn, data, block_size)?))
+        })?;
         parse_fids(&bytes, MAX_DIR_ENTRIES, |p| blocks.block_of(p))
     }
 
@@ -504,7 +512,7 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
         let node = self.child(lbn)?;
         if self.node(node)?.kind == FileKind::Other {
             // Reports why, if this is an entry that couldn't be read.
-            self.data(node)?;
+            self.with_data(node, |_, _| Ok(()))?;
         }
         Ok(Some(node))
     }
@@ -554,8 +562,19 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
         buf: &mut [u8],
         _cx: &mut SubstrateCtx<'_>,
     ) -> Result<usize> {
-        let data = self.data(node)?;
         let inode = self.node(node)?;
+        self.with_data(node, |me, data| me.read_data_at(inode, data, off, buf))
+    }
+}
+
+impl<S: BlockSource> Udf<S> {
+    fn read_data_at(
+        &mut self,
+        inode: Node,
+        data: &FileData,
+        off: u64,
+        buf: &mut [u8],
+    ) -> Result<usize> {
         if inode.kind == FileKind::Directory {
             return Err(FoldError::IsDirectory);
         }
@@ -563,7 +582,7 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
             return Ok(0);
         }
         let want = core::cmp::min(buf.len() as u64, inode.size - off) as usize;
-        match &*data {
+        match data {
             FileData::Inline(b) => {
                 // The recorded size is a claim; the inline bytes can be fewer.
                 let tail = usize::try_from(off)

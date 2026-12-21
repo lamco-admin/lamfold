@@ -517,3 +517,9 @@ fn a_malformed_link_is_refused() {
         );
     }
 }
+
+#[test]
+fn a_volume_can_move_between_threads() {
+    fn send_and_sync<T: Send + Sync>() {}
+    send_and_sync::<Udf<SliceSource<'static>>>();
+}
