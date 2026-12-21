@@ -44,6 +44,10 @@ const ADVISE_BIG_PCLUSTER_2: u16 = 0x0004;
 /// `Z_EROFS_LI_D0_CBLKCNT`: on the first NONHEAD of a big pcluster, the low
 /// bits hold the pcluster's block count instead of a distance.
 const LI_D0_CBLKCNT: u16 = 1 << 11;
+/// Full-index HEAD bit 15, `Z_EROFS_LI_PARTIAL_REF`: The pcluster decodes to
+/// more bytes than this file's extent takes (deduplicated data shared with
+/// another file).
+const LI_PARTIAL_REF: u16 = 1 << 15;
 /// Full-index HEAD bit 14, added in Linux 7.2: The pcluster is a hole. No
 /// released erofs-utils writes it, so it is refused rather than guessed.
 const LI_HOLE: u16 = 1 << 14;
@@ -59,6 +63,7 @@ struct Lcluster {
     delta: [u32; 2],
     pblk: u64,
     cblks: u32,
+    partial_ref: bool,
 }
 
 /// One pcluster as the map yields it: its logical range, its place on disk, and
@@ -77,6 +82,8 @@ pub(crate) struct Extent {
     pub ty: u16,
     /// The head algorithm nibble (meaningless for PLAIN).
     pub algo: u8,
+    /// The pcluster decodes to more than `llen` bytes; the file uses the start.
+    pub partial_ref: bool,
 }
 
 /// The per-inode facts the index walk needs, parsed once from the map header.
@@ -217,6 +224,7 @@ impl ZGeometry {
                 delta: [u32::from(d0), u32::from(d1)],
                 pblk: 0,
                 cblks,
+                partial_ref: false,
             });
         }
         if advise & LI_HOLE != 0 {
@@ -232,6 +240,7 @@ impl ZGeometry {
             delta: [0, 0],
             pblk: u64::from(u32::from_le_bytes([e[4], e[5], e[6], e[7]])),
             cblks: 0,
+            partial_ref: advise & LI_PARTIAL_REF != 0,
         })
     }
 
@@ -288,6 +297,7 @@ impl ZGeometry {
                 delta: [0, 0],
                 pblk: 0,
                 cblks: 0,
+                partial_ref: false,
             };
             if lookahead {
                 c.delta[1] = compact_lookahead(pack, encodebits, vcnt, i)?;
@@ -339,6 +349,7 @@ impl ZGeometry {
             delta: [0, 0],
             pblk: u64::from(base) + u64::from(nblk),
             cblks: 0,
+            partial_ref: false,
         })
     }
 
@@ -386,6 +397,7 @@ impl ZGeometry {
         let la = self.lcluster_start(head_lcn)? | m.clusterofs;
         let ty = m.ty;
         let pblk = m.pblk;
+        let partial_ref = m.partial_ref;
 
         let cblks = self.pcluster_blocks(src, &m, head_lcn)?;
         let plen = u64::from(cblks) << self.blkbits;
@@ -417,6 +429,7 @@ impl ZGeometry {
             plen,
             ty,
             algo,
+            partial_ref,
         })
     }
 

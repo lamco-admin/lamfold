@@ -19,7 +19,7 @@ use lamfold::{
 };
 
 use crate::extent_cache::ExtentCache;
-use crate::pcluster::{decode_extent, DecodeContext};
+use crate::pcluster::{decode_extent, zeroed_buffer, DecodeContext};
 use crate::policy::ReadPolicy;
 use crate::zmap::ZGeometry;
 
@@ -35,7 +35,6 @@ const SB_PACKED_NID: usize = 96;
 // COMPR_CFGS and BIG_PCLUSTER, 0x8 DEVICE_TABLE and COMPR_HEAD2, 0x20 FRAGMENTS
 // and DEDUPE), so for those the superblock fields decide: an extra device
 // count for the device table, a packed inode for fragments.
-const INCOMPAT_LZ4_0PADDING: u32 = 0x0001;
 const INCOMPAT_48BIT: u32 = 0x0080;
 const INCOMPAT_METABOX: u32 = 0x0100;
 const INCOMPAT_KNOWN: u32 = 0x01ff;
@@ -86,9 +85,6 @@ pub struct Erofs<S: BlockSource> {
     src: S,
     block_size: u64,
     blkszbits: u8,
-    /// `LZ4_0PADDING`: an LZ4 stream starts at its pcluster's first non-zero
-    /// byte, any bytes before it being padding.
-    lz4_zero_padding: bool,
     meta_off: u64,
     root_nid: u64,
     /// inode cache keyed by nid (parse once).
@@ -392,14 +388,14 @@ impl<S: BlockSource> Erofs<S> {
             return Err(FoldError::Corrupt("erofs: pcluster span out of range"));
         }
         let mut span = core::mem::take(&mut self.scratch);
-        let read = zeroed(&mut span, avail).and_then(|()| self.src.read_at(ext.pa, &mut span));
+        let read =
+            zeroed_buffer(&mut span, avail).and_then(|()| self.src.read_at(ext.pa, &mut span));
         let mut out = Vec::new();
         let decoded = read
-            .and_then(|()| zeroed(&mut out, ext.llen))
+            .and_then(|()| zeroed_buffer(&mut out, ext.llen))
             .and_then(|()| {
                 let cx = DecodeContext {
                     lzma_dict_size: self.lzma_dict_size,
-                    lz4_zero_padding: self.lz4_zero_padding,
                 };
                 decode_extent(&ext, &span, &mut out, &cx)
             });
@@ -468,7 +464,6 @@ impl<S: BlockSource> Erofs<S> {
             src,
             block_size,
             blkszbits,
-            lz4_zero_padding: incompat & INCOMPAT_LZ4_0PADDING != 0,
             meta_off,
             root_nid,
             inodes: BTreeMap::new(),
@@ -660,17 +655,6 @@ fn refuse_unsupported_features(sb: &[u8], incompat: u32) -> Result<()> {
             "erofs: fragments (packed inode) not supported",
         ));
     }
-    Ok(())
-}
-
-/// Make `v` exactly `len` zero bytes, reporting an allocation failure as an
-/// error rather than aborting. `len` is already bounded by the caller.
-fn zeroed(v: &mut Vec<u8>, len: u64) -> Result<()> {
-    let len = usize::try_from(len).map_err(|_| FoldError::Io("erofs: buffer length overflow"))?;
-    v.clear();
-    v.try_reserve_exact(len)
-        .map_err(|_| FoldError::Io("erofs: out of memory"))?;
-    v.resize(len, 0);
     Ok(())
 }
 

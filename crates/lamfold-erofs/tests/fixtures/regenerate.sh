@@ -92,3 +92,10 @@ build refuse_fragments "$WORK/plain" -zlz4hc -Eall-fragments
 build refuse_dircompress "$WORK/plain" -zlz4hc --zD
 build refuse_48bit "$WORK/plain" -E48bit
 build refuse_metabox "$WORK/plain" -zzstd -m4096
+
+# lz4_legacy.erofs and lz4_dedupe.erofs (erofs-utils 1.8.6): LZ4 without
+# LZ4_0PADDING, one tree. lz4_nopadding.sha256 lists "sha256 size /path" per
+# file; the tree is built by tests/fixtures/lz4-nopadding-tree.py.
+python3 "$FX/lz4-nopadding-tree.py" "$WORK/nopad" "$FX/lz4_nopadding.sha256"
+build lz4_legacy "$WORK/nopad" -zlz4 -E legacy-compress
+build lz4_dedupe "$WORK/nopad" -zlz4 -E dedupe

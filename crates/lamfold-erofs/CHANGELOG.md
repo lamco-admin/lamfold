@@ -23,6 +23,17 @@ All notable changes to lamfold-erofs are documented here. The format is based on
 - LZ4 pclusters no longer take the preceding output as a dictionary. The format
   has no cross-pcluster references; a stream that makes one is now an error.
 
+### Fixed
+
+- LZ4 images without `LZ4_0PADDING` read correctly. `mkfs.erofs -E legacy-compress`
+  stores each stream from the start of its block with zero padding after it, and
+  `-E dedupe` shares a pcluster between files so it decodes to more bytes than a
+  file takes from it. Both are valid, the kernel and `fsck.erofs` read them, and
+  the reader failed with `Decompress` on every file that hit either (8 files of
+  the test tree for legacy images, 2 for dedupe). The stream's end is found by
+  walking its sequences, and a partially referenced pcluster contributes its
+  first bytes.
+
 ### Added
 
 - `ReadPolicy`, with `cache_bytes` (default 8 MiB: the decoded-pcluster cache,

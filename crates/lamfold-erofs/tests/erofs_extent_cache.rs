@@ -5,9 +5,9 @@
 #[path = "support/counting_source.rs"]
 mod counting_source;
 
+use counting_source::CountingSource;
 use lamfold::{BlockCache, FoldFrontend, NoVerifier, SubstrateCtx};
 use lamfold_erofs::{Erofs, ReadPolicy};
-use counting_source::CountingSource;
 
 const IMG: &[u8] = include_bytes!("fixtures/comp.erofs");
 const PAYLOAD: &[u8] = include_bytes!("fixtures/comp.payload");

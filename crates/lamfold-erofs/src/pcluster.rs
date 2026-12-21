@@ -1,10 +1,12 @@
 //! Decoding one pcluster into a buffer of exactly its decoded length.
 
+use alloc::vec::Vec;
+
 use lamfold::{
     decode_into, lz4_block_with_dict_into, microlzma_block_decode_into, Codec, FoldError, Result,
 };
 
-use crate::zmap::{Extent, LC_HEAD1, LC_HEAD2, LC_PLAIN};
+use crate::zmap::{Extent, LC_HEAD1, LC_HEAD2, LC_PLAIN, PCLUSTER_MAX_DECODED};
 
 const ALGO_LZ4: u8 = 0;
 const ALGO_LZMA: u8 = 1;
@@ -19,8 +21,6 @@ const LZMA_PROPS_MAX: u8 = 224;
 pub(crate) struct DecodeContext {
     /// The MicroLZMA window from the superblock's LZMA config, if it has one.
     pub lzma_dict_size: Option<u32>,
-    /// `LZ4_0PADDING`: Streams are right-aligned in their blocks.
-    pub lz4_zero_padding: bool,
 }
 
 /// Decode `span` (the pcluster's encoded blocks) into `out`, whose length is the
@@ -40,7 +40,7 @@ pub(crate) fn decode_extent(
             Ok(())
         }
         LC_HEAD1 | LC_HEAD2 => match ext.algo {
-            ALGO_LZ4 => lz4_pcluster(span, out, cx.lz4_zero_padding),
+            ALGO_LZ4 => lz4_pcluster(span, out, ext.partial_ref),
             ALGO_DEFLATE => deflate_pcluster(span, out),
             ALGO_ZSTD => zstd_pcluster(span, out),
             ALGO_LZMA => {
@@ -57,26 +57,121 @@ pub(crate) fn decode_extent(
     }
 }
 
+/// Make `v` exactly `len` zero bytes, reporting an allocation failure as an
+/// error rather than aborting. Callers bound `len` first.
+pub(crate) fn zeroed_buffer(v: &mut Vec<u8>, len: u64) -> Result<()> {
+    let len = usize::try_from(len).map_err(|_| FoldError::Io("erofs: buffer length overflow"))?;
+    v.clear();
+    v.try_reserve_exact(len)
+        .map_err(|_| FoldError::Io("erofs: out of memory"))?;
+    v.resize(len, 0);
+    Ok(())
+}
+
 fn wrong_length() -> FoldError {
     FoldError::Corrupt("erofs: pcluster decoded to the wrong length")
 }
 
-/// LZ4 pcluster. On an `LZ4_0PADDING` volume mkfs right-aligns the stream within
-/// the pcluster's blocks, and the stream starts at the first non-zero byte: The
-/// kernel skips every leading zero byte, so that is the only start it reads.
-/// Trying offset 0 as well is wrong, because a single leading padding byte also
-/// decodes "successfully" (0x00 is a valid LZ4 token) into the wrong bytes. A
-/// volume without the feature stores the stream at offset 0.
-fn lz4_pcluster(span: &[u8], out: &mut [u8], zero_padding: bool) -> Result<()> {
-    let start = if zero_padding {
-        span.iter()
-            .position(|&b| b != 0)
-            .ok_or(FoldError::Corrupt("erofs lz4: all-zero pcluster"))?
-    } else {
-        0
-    };
-    let stream = span.get(start..).unwrap_or(&[]);
-    lz4_block_with_dict_into(stream, &[], out)
+/// LZ4 pcluster. The stream starts at the block's first non-zero byte, the
+/// only start the kernel reads: On an `LZ4_0PADDING` volume mkfs right-aligns the
+/// stream, so zeros precede it, and on one without, it starts at the first byte
+/// (a first sequence always has a literal, so its token is never zero) and zero
+/// padding follows it. Trying offset 0 as well on a padded volume would be wrong,
+/// because a single leading padding byte decodes "successfully" (0x00 is a valid
+/// LZ4 token) into the wrong bytes.
+///
+/// The strict LZ4 decoder takes the stream and nothing after it, so the end is
+/// found first by walking the sequences. A deduplicated (partial-reference)
+/// pcluster decodes to more bytes than the file uses; its first `out.len()` bytes
+/// are the file's.
+fn lz4_pcluster(span: &[u8], out: &mut [u8], partial_ref: bool) -> Result<()> {
+    let start = span
+        .iter()
+        .position(|&b| b != 0)
+        .ok_or(FoldError::Corrupt("erofs lz4: all-zero pcluster"))?;
+    let rest = span.get(start..).unwrap_or(&[]);
+    let (end, produced) = lz4_stream_extent(rest)?;
+    let stream = rest.get(..end).unwrap_or(rest);
+    if produced == out.len() as u64 {
+        return lz4_decode(stream, out);
+    }
+    if !partial_ref || produced < out.len() as u64 {
+        return Err(wrong_length());
+    }
+    let mut whole = Vec::new();
+    zeroed_buffer(&mut whole, produced)?;
+    lz4_decode(stream, &mut whole)?;
+    let prefix = whole.get(..out.len()).ok_or_else(wrong_length)?;
+    out.copy_from_slice(prefix);
+    Ok(())
+}
+
+fn lz4_decode(stream: &[u8], out: &mut [u8]) -> Result<()> {
+    match lz4_block_with_dict_into(stream, &[], out) {
+        Err(FoldError::FileTooLarge { .. }) => Err(wrong_length()),
+        r => r,
+    }
+}
+
+/// Walk the sequences of an LZ4 block that may be followed by zero padding,
+/// without decoding. Returns the stream's length in bytes and the number of
+/// bytes it decodes to.
+///
+/// The last sequence of a block holds literals only, so a sequence is the last
+/// when nothing but zeros follows its literals. A sequence that continues has a
+/// 2-byte match offset of 1 or more next, which has a non-zero byte, so the test
+/// can't fire early.
+fn lz4_stream_extent(stream: &[u8]) -> Result<(usize, u64)> {
+    let corrupt = || FoldError::Corrupt("erofs lz4: malformed sequence");
+    let last_nonzero = stream.iter().rposition(|&b| b != 0).unwrap_or(0);
+    let mut pos = 0usize;
+    let mut produced = 0u64;
+    loop {
+        let token = *stream.get(pos).ok_or_else(corrupt)?;
+        pos += 1;
+        let mut literals = u64::from(token >> 4);
+        if literals == 15 {
+            literals += lz4_length_extension(stream, &mut pos)?;
+        }
+        pos = usize::try_from(literals)
+            .ok()
+            .and_then(|n| pos.checked_add(n))
+            .filter(|&p| p <= stream.len())
+            .ok_or_else(corrupt)?;
+        produced += literals;
+        if pos > last_nonzero {
+            return Ok((pos, produced));
+        }
+        pos = pos
+            .checked_add(2)
+            .filter(|&p| p <= stream.len())
+            .ok_or_else(corrupt)?;
+        let mut matched = u64::from(token & 15);
+        if matched == 15 {
+            matched += lz4_length_extension(stream, &mut pos)?;
+        }
+        produced += matched + 4;
+        if produced > PCLUSTER_MAX_DECODED {
+            return Err(FoldError::Corrupt(
+                "erofs lz4: stream above the 12 MiB format cap",
+            ));
+        }
+    }
+}
+
+/// The run of 255-valued bytes and the byte after it that extend an LZ4 length.
+fn lz4_length_extension(stream: &[u8], pos: &mut usize) -> Result<u64> {
+    let mut total = 0u64;
+    loop {
+        let b = *stream
+            .get(*pos)
+            .ok_or(FoldError::Corrupt("erofs lz4: malformed sequence"))?;
+        *pos += 1;
+        total += u64::from(b);
+        if b != 255 {
+            return Ok(total);
+        }
+    }
 }
 
 /// Raw-DEFLATE pcluster. The stream ends at the span's last byte; any leading

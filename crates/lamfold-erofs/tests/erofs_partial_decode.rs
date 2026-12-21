@@ -7,9 +7,9 @@
 #[path = "support/counting_source.rs"]
 mod counting_source;
 
+use counting_source::CountingSource;
 use lamfold::{BlockCache, FoldFrontend, NoVerifier, SubstrateCtx};
 use lamfold_erofs::Erofs;
-use counting_source::CountingSource;
 
 const FULL_INDEX: &[u8] = include_bytes!("fixtures/comp.erofs");
 const FULL_PAYLOAD: &[u8] = include_bytes!("fixtures/comp.payload");
