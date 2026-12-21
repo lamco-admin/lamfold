@@ -19,6 +19,7 @@ use lamfold::{
 use crate::attributes::Attributes;
 use crate::block_map::{BlockMaps, Position};
 use crate::decoded::{DecodedBlocks, Kind, MetaCursor, SIZE_MASK};
+use crate::dir_index::{self, Start};
 use crate::directory::{Entry, Listing};
 use crate::fields::{le_u32, le_u64};
 use crate::inode::{read_inode, Body, Inode, NO_FRAGMENT};
@@ -57,6 +58,24 @@ pub struct SquashFs<S: BlockSource> {
 fn offset_in_image(base: u64, delta: u64) -> Result<u64> {
     base.checked_add(delta)
         .ok_or(FoldError::Corrupt("squashfs: offset out of range"))
+}
+
+/// How far a search of a listing has to go.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Order {
+    /// To the end.
+    Any,
+    /// Until a name sorts after the one wanted. The listing has an index, which
+    /// means it's sorted.
+    Sorted,
+}
+
+/// What one walk for a name found.
+enum Search {
+    Found(Entry),
+    Absent,
+    /// The listing or its index isn't what [`Order::Sorted`] assumes.
+    Misled,
 }
 
 fn copy_name(name: &[u8]) -> Result<String> {
@@ -192,15 +211,15 @@ impl<S: BlockSource> SquashFs<S> {
         Ok(inode)
     }
 
-    /// The id of entry `index` of the directory `dir`, refused if it would make
+    /// The id of `entry` of the directory `dir`, refused if it would make
     /// the directories anything but a tree.
-    fn child(&mut self, dir: NodeId, index: usize, entry: &Entry) -> Result<NodeId> {
+    fn child(&mut self, dir: NodeId, entry: &Entry) -> Result<NodeId> {
         if entry.class == Class::Directory {
             let (_, parent) = Class::split(dir)?;
             self.tree.enter(
                 self.root,
                 parent,
-                index,
+                entry.at,
                 entry.inode_ref,
                 self.policy.max_directories,
             )?;
@@ -224,16 +243,9 @@ impl<S: BlockSource> SquashFs<S> {
         Ok(())
     }
 
-    /// The listing of the directory at `dir`.
-    fn listing(&mut self, dir: NodeId) -> Result<Listing> {
-        let Body::Directory {
-            block,
-            offset,
-            size,
-        } = self.inode(dir)?.body
-        else {
-            return Err(FoldError::NotDirectory);
-        };
+    /// A listing of `size` bytes plus 3 at `block` and `offset` of the
+    /// directory table.
+    fn listing_at(&self, block: u32, offset: u16, size: u32) -> Result<Listing> {
         // The directory table runs up to the first fragment metadata block, or
         // to the end of the file system when the image has no fragments.
         let end = if self.tables.fragments >= self.tables.directories {
@@ -247,6 +259,110 @@ impl<S: BlockSource> SquashFs<S> {
             end,
         };
         Ok(Listing::new(cursor, size))
+    }
+
+    /// The listing of the directory at `dir`.
+    fn listing(&mut self, dir: NodeId) -> Result<Listing> {
+        let Body::Directory {
+            block,
+            offset,
+            size,
+            ..
+        } = self.inode(dir)?.body
+        else {
+            return Err(FoldError::NotDirectory);
+        };
+        self.listing_at(block, offset, size)
+    }
+
+    /// Walk `listing` for `wanted`. `first` is the name its first entry has to
+    /// have, when the index gave one.
+    fn search(
+        &mut self,
+        mut listing: Listing,
+        wanted: &str,
+        order: Order,
+        first: Option<&[u8]>,
+    ) -> Result<Search> {
+        let mut stored = Vec::new();
+        let mut previous = Vec::new();
+        let mut seen = 0;
+        while let Some(entry) = listing.next(&mut self.blocks, &mut stored)? {
+            self.count_entry(&mut seen)?;
+            if order == Order::Sorted {
+                let follows = if seen == 1 {
+                    first.is_none_or(|name| stored == name)
+                } else {
+                    stored >= previous
+                };
+                if !follows {
+                    return Ok(Search::Misled);
+                }
+            }
+            if name_is(&stored, wanted) {
+                // A sorted listing has a second copy of a name right after the
+                // first, so this much of what `read_dir` refuses costs one
+                // entry to see.
+                previous.clone_from(&stored);
+                if listing.next(&mut self.blocks, &mut stored)?.is_some() && stored == previous {
+                    return Err(FoldError::Corrupt("squashfs: duplicate name in directory"));
+                }
+                return Ok(Search::Found(entry));
+            }
+            if order == Order::Sorted && stored.as_slice() > wanted.as_bytes() {
+                break;
+            }
+            core::mem::swap(&mut previous, &mut stored);
+        }
+        Ok(Search::Absent)
+    }
+
+    /// The entry of `dir` called `wanted`.
+    fn find(&mut self, dir: NodeId, wanted: &str) -> Result<Option<Entry>> {
+        let Body::Directory {
+            block,
+            offset,
+            size,
+            index_count,
+            index,
+        } = self.inode(dir)?.body
+        else {
+            return Err(FoldError::NotDirectory);
+        };
+        let listing = self.listing_at(block, offset, size)?;
+        // A name shown with U+FFFD isn't the stored bytes, so it has no place in
+        // their order.
+        if index_count > 0 && !wanted.contains('\u{FFFD}') {
+            let start = dir_index::start(
+                &mut self.blocks,
+                index,
+                index_count,
+                &listing,
+                self.tables.directories,
+                wanted.as_bytes(),
+            )?;
+            let found = match start {
+                Start::Unusable => Ok(Search::Misled),
+                Start::Beginning => self.search(listing.clone(), wanted, Order::Sorted, None),
+                Start::At(from, first) => {
+                    // A point that leads nowhere is the index's fault; the walk
+                    // below says whether the listing is at fault too.
+                    match self.search(from, wanted, Order::Sorted, Some(&first)) {
+                        Err(FoldError::Corrupt(_)) => Ok(Search::Misled),
+                        other => other,
+                    }
+                }
+            };
+            match found? {
+                Search::Found(entry) => return Ok(Some(entry)),
+                Search::Absent => return Ok(None),
+                Search::Misled => {}
+            }
+        }
+        Ok(match self.search(listing, wanted, Order::Any, None)? {
+            Search::Found(entry) => Some(entry),
+            Search::Absent | Search::Misled => None,
+        })
     }
 
     fn count_entry(&self, seen: &mut usize) -> Result<()> {
@@ -317,16 +433,10 @@ impl<S: BlockSource> FoldFrontend<S> for SquashFs<S> {
         name: &str,
         _cx: &mut SubstrateCtx<'_>,
     ) -> Result<Option<NodeId>> {
-        let mut listing = self.listing(dir)?;
-        let mut stored = Vec::new();
-        let mut seen = 0;
-        while let Some(entry) = listing.next(&mut self.blocks, &mut stored)? {
-            self.count_entry(&mut seen)?;
-            if name_is(&stored, name) {
-                return self.child(dir, seen, &entry).map(Some);
-            }
-        }
-        Ok(None)
+        let Some(entry) = self.find(dir, name)? else {
+            return Ok(None);
+        };
+        self.child(dir, &entry).map(Some)
     }
 
     fn read_dir(&mut self, dir: NodeId, _cx: &mut SubstrateCtx<'_>) -> Result<Vec<DirEntry>> {
@@ -350,7 +460,7 @@ impl<S: BlockSource> FoldFrontend<S> for SquashFs<S> {
                 .map_err(|_| FoldError::Io("squashfs: out of memory"))?;
             out.push(DirEntry {
                 name: copy_name(&previous)?,
-                node: self.child(dir, seen, &entry)?,
+                node: self.child(dir, &entry)?,
                 kind: entry.class.kind(),
             });
         }

@@ -19,6 +19,9 @@ pub(crate) enum Body {
         offset: u16,
         /// The listing's length plus 3.
         size: u32,
+        /// How many index entries follow an extended inode, and where.
+        index_count: u16,
+        index: MetaCursor,
     },
     File {
         /// Where the first data block is stored.
@@ -110,6 +113,8 @@ pub(crate) fn read_inode<S: BlockSource>(
                     block: le_u32(&b, 0)?,
                     offset: le_u16(&b, 10)?,
                     size,
+                    index_count: 0,
+                    index: cursor,
                 },
             }
         }
@@ -123,6 +128,8 @@ pub(crate) fn read_inode<S: BlockSource>(
                     block: le_u32(&b, 8)?,
                     offset: le_u16(&b, 18)?,
                     size,
+                    index_count: le_u16(&b, 16)?,
+                    index: cursor,
                 },
             }
         }

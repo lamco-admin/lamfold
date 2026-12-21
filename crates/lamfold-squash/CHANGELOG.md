@@ -18,6 +18,10 @@ All notable changes to lamfold-squash are documented here. The format is based o
 
 ### Changed
 
+- **A lookup in a long directory uses the directory's index** and reads only the
+  part of the listing the name can be in. An index that doesn't agree with its
+  listing is ignored and the listing is searched whole.
+- A lookup refuses a name that's listed twice in a row, as `read_dir` does.
 - **Blocks are decoded once and kept, up to the caps above.** A small read
   no longer decodes its whole block again, and files that share a fragment
   block no longer decode it once each.

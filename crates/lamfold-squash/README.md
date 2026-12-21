@@ -28,7 +28,8 @@ Spec: `the lamfold design spec` §4.
 | **`read_at` decodes only the blocks it touches**, so a file of any size reads in pieces | Read (0.1.1) |
 | **A lookup reads only the listing and the entry it matches** | Read |
 | Modes, with the file type, in `Metadata::mode`; uid, gid and mtime from `SquashFs::attributes` | Read |
-| xattrs, the export and lookup tables, the directory index (listings are scanned) | Not used |
+| The directory index of a long listing, which `lookup` uses | Read |
+| xattrs, the export and lookup tables | Not used |
 
 Legacy `lzma1` (id 2) and every version but 4.0 are refused with `Unsupported`.
 A superblock that contradicts itself or points outside the file system is
@@ -44,8 +45,18 @@ place of the bytes that aren't. The directories are held to a tree: Each is
 listed by one entry of one parent, so a volume can't describe a directory loop.
 Symlinks are followed by lamfold's resolver, which stops after 16.
 
-`lookup` stops at the first entry with the name; `read_dir` reads the whole
-listing and is what refuses a duplicate.
+`lookup` stops at the entry with the name and looks one further, so it refuses a
+name listed twice in a row, which is where a sorted listing puts both copies.
+`read_dir` reads the whole listing and refuses a duplicate anywhere in it, so
+other names of such a directory still resolve through `lookup`.
+
+In a directory with an index, `lookup` starts at the last indexed header before
+the name and stops at the first name after it. An index whose points are out of
+order, lead outside their listing or don't match the names there is ignored.
+Both rest on the sorted order the format requires: In a listing that breaks it,
+a lookup through an index can miss a name that `read_dir` shows. An image
+crafted to point its index at bytes inside an entry that read as a header can
+make `lookup` find an entry `read_dir` doesn't list.
 
 ## Memory and limits
 

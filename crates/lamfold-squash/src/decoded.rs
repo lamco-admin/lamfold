@@ -93,25 +93,18 @@ impl<S: BlockSource> DecodedBlocks<S> {
     }
 
     fn metadata_block(&mut self, at: u64, end: u64) -> Result<&Block> {
-        const OUTSIDE: &str = "squashfs: metadata read past the end of its table";
-        let body = at
-            .checked_add(2)
-            .filter(|&body| body <= end)
-            .ok_or(FoldError::Corrupt(OUTSIDE))?;
+        // A cached block was found inside its own table, which may not be this
+        // one.
+        if at.checked_add(2).is_none_or(|body| body > end) {
+            return Err(FoldError::Corrupt(
+                "squashfs: metadata read past the end of its table",
+            ));
+        }
         if !self.metadata.contains((at, 0)) {
-            let mut head = [0u8; 2];
-            self.src.read_at(at, &mut head)?;
-            let head = u16::from_le_bytes(head);
-            let len = usize::from(head & 0x7FFF);
-            if len == 0 || len > META_MAX {
-                return Err(FoldError::Corrupt("squashfs: bad metadata block length"));
-            }
-            let next = body
-                .checked_add(len as u64)
-                .filter(|&next| next <= end)
-                .ok_or(FoldError::Corrupt(OUTSIDE))?;
+            let (body, next, stored) = self.metadata_header(at, end)?;
+            let len = (next - body) as usize;
             self.fetch(body, len)?;
-            let data = if head & 0x8000 != 0 {
+            let data = if stored {
                 let mut copy = buffer(len)?;
                 copy.copy_from_slice(&self.stored);
                 copy
@@ -126,6 +119,39 @@ impl<S: BlockSource> DecodedBlocks<S> {
         self.metadata
             .get((at, 0))
             .ok_or(FoldError::Corrupt("squashfs: metadata block not cached"))
+    }
+
+    /// Where the metadata block after the one at `at` starts, from its header
+    /// alone.
+    pub(crate) fn following_block(&mut self, at: u64, end: u64) -> Result<u64> {
+        if self.metadata.contains((at, 0)) {
+            if let Some(block) = self.metadata.get((at, 0)) {
+                return Ok(block.next);
+            }
+        }
+        let (_, next, _) = self.metadata_header(at, end)?;
+        Ok(next)
+    }
+
+    /// The body offset, end and stored flag of the metadata block at `at`.
+    fn metadata_header(&mut self, at: u64, end: u64) -> Result<(u64, u64, bool)> {
+        const OUTSIDE: &str = "squashfs: metadata read past the end of its table";
+        let body = at
+            .checked_add(2)
+            .filter(|&body| body <= end)
+            .ok_or(FoldError::Corrupt(OUTSIDE))?;
+        let mut head = [0u8; 2];
+        self.src.read_at(at, &mut head)?;
+        let head = u16::from_le_bytes(head);
+        let len = usize::from(head & 0x7FFF);
+        if len == 0 || len > META_MAX {
+            return Err(FoldError::Corrupt("squashfs: bad metadata block length"));
+        }
+        let next = body
+            .checked_add(len as u64)
+            .filter(|&next| next <= end)
+            .ok_or(FoldError::Corrupt(OUTSIDE))?;
+        Ok((body, next, head & 0x8000 != 0))
     }
 
     /// Fill `out` from the table at `cursor`, running on into following blocks,

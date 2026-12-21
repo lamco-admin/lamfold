@@ -35,6 +35,14 @@ pub fn entry(name: impl Into<Vec<u8>>, inode: u64, kind: u16) -> Entry {
     }
 }
 
+/// One entry of a directory index.
+#[derive(Clone)]
+pub struct Point {
+    pub at: u32,
+    pub block: u32,
+    pub name: Vec<u8>,
+}
+
 pub struct Image {
     pub block_size: u32,
     data: Vec<u8>,
@@ -135,7 +143,15 @@ impl Image {
 
     /// Append a listing; returns (block, offset, inode size field).
     pub fn listing(&mut self, entries: &[Entry]) -> (u32, u16, u32) {
+        self.listing_with_points(entries).0
+    }
+
+    /// [`Image::listing`], and an index point for the first header that starts
+    /// in each further metadata block, as a producer writes them.
+    pub fn listing_with_points(&mut self, entries: &[Entry]) -> ((u32, u16, u32), Vec<Point>) {
         let at = self.dirs.len();
+        let mut points = Vec::new();
+        let mut indexed = at / META;
         let mut i = 0;
         while i < entries.len() {
             let start = entries[i].inode >> 16;
@@ -144,6 +160,14 @@ impl Image {
                 .take(256)
                 .take_while(|e| e.inode >> 16 == start)
                 .count();
+            if self.dirs.len() / META > indexed {
+                indexed = self.dirs.len() / META;
+                points.push(Point {
+                    at: u32::try_from(self.dirs.len() - at).unwrap(),
+                    block: meta_block(self.dirs.len()),
+                    name: entries[i].name.clone(),
+                });
+            }
             self.dirs
                 .extend(u32::try_from(run - 1).unwrap().to_le_bytes());
             self.dirs
@@ -159,11 +183,31 @@ impl Image {
             }
             i += run;
         }
-        (
+        let place = (
             meta_block(at),
             (at % META) as u16,
             u32::try_from(self.dirs.len() - at + 3).unwrap(),
-        )
+        );
+        (place, points)
+    }
+
+    /// An extended directory inode with `points` as its index.
+    pub fn indexed_dir(&mut self, (block, offset, size): (u32, u16, u32), points: &[Point]) -> u64 {
+        let mut b = Self::header(8);
+        b.extend(2u32.to_le_bytes());
+        b.extend(size.to_le_bytes());
+        b.extend(block.to_le_bytes());
+        b.extend(1u32.to_le_bytes());
+        b.extend(u16::try_from(points.len()).unwrap().to_le_bytes());
+        b.extend(offset.to_le_bytes());
+        b.extend(NO_FRAG.to_le_bytes());
+        for p in points {
+            b.extend(p.at.to_le_bytes());
+            b.extend(p.block.to_le_bytes());
+            b.extend(u32::try_from(p.name.len() - 1).unwrap().to_le_bytes());
+            b.extend(&p.name);
+        }
+        self.inode(&b)
     }
 
     /// The reference the next inode appended will have.

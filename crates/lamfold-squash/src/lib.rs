@@ -14,8 +14,7 @@
 //!
 //! Scope: The read path for basic and extended directories and files, symlinks,
 //! directory listings, data blocks, sparse blocks and fragments. Deferred:
-//! Xattrs, the export/lookup table and the directory index (listings are
-//! scanned).
+//! Xattrs and the export/lookup table.
 //!
 //! Blocks are decoded when a request first needs them and kept in caches bounded
 //! by bytes; [`ReadPolicy`] sets the bounds.
@@ -33,6 +32,7 @@ mod attributes;
 mod block_cache;
 mod block_map;
 mod decoded;
+mod dir_index;
 mod directory;
 mod fields;
 mod inode;

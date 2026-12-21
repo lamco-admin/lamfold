@@ -10,17 +10,18 @@ use lamfold::{FoldError, Result};
 
 #[derive(Default)]
 pub(crate) struct DirectoryTree {
-    /// Directory reference to the parent reference and entry index listing it.
-    listed: BTreeMap<u64, (u64, usize)>,
+    /// Directory reference to the parent reference listing it and where in that
+    /// listing the entry starts.
+    listed: BTreeMap<u64, (u64, u64)>,
 }
 
 impl DirectoryTree {
-    /// Note that entry `index` of `parent` is the directory `child`.
+    /// Note that the entry `at` bytes into the listing of `parent` is the directory `child`.
     pub(crate) fn enter(
         &mut self,
         root: u64,
         parent: u64,
-        index: usize,
+        at: u64,
         child: u64,
         limit: usize,
     ) -> Result<()> {
@@ -28,7 +29,7 @@ impl DirectoryTree {
             return Err(FoldError::Corrupt("squashfs: directory loop"));
         }
         if let Some(&first) = self.listed.get(&child) {
-            return if first == (parent, index) {
+            return if first == (parent, at) {
                 Ok(())
             } else {
                 Err(FoldError::Corrupt("squashfs: directory listed twice"))
@@ -40,7 +41,7 @@ impl DirectoryTree {
                 max: limit as u64,
             });
         }
-        self.listed.insert(child, (parent, index));
+        self.listed.insert(child, (parent, at));
         Ok(())
     }
 }
