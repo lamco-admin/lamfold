@@ -1,4 +1,4 @@
-# cargo-deny configuration for lambutter.
+# cargo-deny configuration for lamfold.
 # Derived from shared/integrated-development/templates/rust/cargo-deny.toml.
 # The CI `deny` job runs `cargo deny check` on every PR; run it locally the same way.
 
@@ -7,19 +7,14 @@ db-path = "~/.cargo/advisory-db"
 db-urls = ["https://github.com/rustsec/advisory-db"]
 
 [licenses]
-# lambutter (MIT OR Apache-2.0) and its dependency tree (bitflags, crc, ruzstd,
-# miniz_oxide, lzokay, and transitives) are MIT / Apache-2.0 / Zlib / Unicode.
+# The workspace (MIT OR Apache-2.0) and the whole dependency tree of its crates,
+# all features on. A new dependency under another license is added here by name.
 allow = [
     "MIT",
     "Apache-2.0",
     "BSD-2-Clause",
-    "BSD-3-Clause",
-    "ISC",
     "Zlib",
-    "BSL-1.0",
     "Unicode-3.0",
-    "Unicode-DFS-2016",
-    "CC0-1.0",
 ]
 confidence-threshold = 0.8
 
