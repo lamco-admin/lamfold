@@ -12,6 +12,7 @@
 //! helpers; every allocation goes through the substrate read cap.
 
 use alloc::collections::BTreeMap;
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -30,6 +31,7 @@ const TAG_LOGICAL_VOLUME: u16 = 6;
 const TAG_TERMINATING: u16 = 8;
 const TAG_FILE_SET: u16 = 256;
 const TAG_FID: u16 = 257;
+const TAG_ALLOCATION_EXTENT: u16 = 258;
 const TAG_FILE_ENTRY: u16 = 261;
 const TAG_EXTENDED_FILE_ENTRY: u16 = 266;
 /// ICBTag FileType values.
@@ -44,6 +46,10 @@ const MAX_DIR_BYTES: u64 = 64 << 20;
 /// Overlapping extents can repeat one block, so the byte cap alone doesn't
 /// bound how many entries a small image lists.
 const MAX_DIR_ENTRIES: usize = 1 << 20;
+/// A chain of Allocation Extent Descriptors can loop, so its length and what
+/// it describes are both capped.
+const MAX_CONTINUATIONS: u32 = 1 << 16;
+const MAX_EXTENTS: usize = 1 << 20;
 
 #[derive(Clone, Copy)]
 struct Extent {
@@ -52,19 +58,28 @@ struct Extent {
     len: u32,
 }
 
-#[derive(Clone)]
 enum FileData {
     Inline(Vec<u8>),
     Extents(Vec<Extent>),
 }
 
-#[derive(Clone)]
-struct UdfInode {
+/// What a listing needs of a File Entry. Where its data is gets read on use:
+/// An allocation list can be long, and most listed files are never opened.
+#[derive(Clone, Copy)]
+struct Node {
     /// Partition block of the File Entry.
     lbn: u32,
     kind: FileKind,
     size: u64,
-    data: FileData,
+}
+
+struct FileEntry {
+    block: Vec<u8>,
+    kind: FileKind,
+    size: u64,
+    /// Where the allocation descriptors, or the inline data, are in `block`.
+    ads: core::ops::Range<usize>,
+    ad_type: u16,
 }
 
 /// A mounted UDF volume.
@@ -72,8 +87,11 @@ pub struct Udf<S: BlockSource> {
     src: S,
     block_size: u32,
     partition_start: u32,
-    nodes: Vec<UdfInode>,
+    nodes: Vec<Node>,
     by_lbn: BTreeMap<u32, NodeId>,
+    /// The data location of the node read last, so that reading a file in
+    /// pieces walks its allocation list once.
+    loaded: Option<(NodeId, Rc<FileData>)>,
 }
 
 /// An Anchor Volume Descriptor Pointer, and the block size it was found with.
@@ -134,27 +152,64 @@ impl<S: BlockSource> Udf<S> {
         self.read_block(address_in_partition(self.partition_start, lbn)?)
     }
 
-    fn intern(&mut self, fe_lbn: u32, inode: UdfInode) -> Result<NodeId> {
-        if let Some(&id) = self.by_lbn.get(&fe_lbn) {
+    fn intern(&mut self, node: Node) -> Result<NodeId> {
+        if let Some(&id) = self.by_lbn.get(&node.lbn) {
             return Ok(id);
         }
         let id = self.nodes.len() as NodeId;
         reserve(&mut self.nodes, 1)?;
-        self.nodes.push(inode);
-        self.by_lbn.insert(fe_lbn, id);
+        self.nodes.push(node);
+        self.by_lbn.insert(node.lbn, id);
         Ok(id)
     }
 
-    fn inode(&self, node: NodeId) -> Result<UdfInode> {
-        self.nodes
-            .get(node as usize)
-            .cloned()
+    fn node(&self, node: NodeId) -> Result<Node> {
+        usize::try_from(node)
+            .ok()
+            .and_then(|i| self.nodes.get(i))
+            .copied()
             .ok_or(FoldError::NotFound)
     }
 
-    /// Parse a File Entry (tag 261) or Extended File Entry (tag 266) at
-    /// partition block `lbn` into an inode (kind + size + data location).
-    fn read_fe(&mut self, lbn: u32) -> Result<UdfInode> {
+    /// The node for the File Entry at `lbn`. One that can't be read becomes
+    /// an `Other` node, so that it doesn't take its directory down with it;
+    /// reading it reports why.
+    fn child(&mut self, lbn: u32) -> Result<NodeId> {
+        if let Some(&id) = self.by_lbn.get(&lbn) {
+            return Ok(id);
+        }
+        let node = match self.read_fe(lbn) {
+            Ok(fe) => Node {
+                lbn,
+                kind: fe.kind,
+                size: fe.size,
+            },
+            Err(FoldError::Corrupt(_) | FoldError::Unsupported(_)) => Node {
+                lbn,
+                kind: FileKind::Other,
+                size: 0,
+            },
+            Err(e) => return Err(e),
+        };
+        self.intern(node)
+    }
+
+    /// Where a node's data is.
+    fn data(&mut self, node: NodeId) -> Result<Rc<FileData>> {
+        if let Some((id, data)) = &self.loaded {
+            if *id == node {
+                return Ok(Rc::clone(data));
+            }
+        }
+        let fe = self.read_fe(self.node(node)?.lbn)?;
+        let data = Rc::new(self.file_data(&fe)?);
+        self.loaded = Some((node, Rc::clone(&data)));
+        Ok(data)
+    }
+
+    /// Read the File Entry (tag 261) or Extended File Entry (tag 266) at
+    /// partition block `lbn`.
+    fn read_fe(&mut self, lbn: u32) -> Result<FileEntry> {
         let buf = self.read_descriptor(lbn)?;
         // The Extended File Entry (ECMA-167 4/14.17), which UDF 2.00 and later
         // write, matches the File Entry up to the information length and adds
@@ -169,12 +224,18 @@ impl<S: BlockSource> Udf<S> {
         verify_tag(&buf, id, lbn)?;
         let file_type = *buf.get(27).ok_or(FoldError::Corrupt("udf: short ICBTag"))?;
         let ad_type = le_u16(&buf, 34)? & 0x7;
-        let info_len = le_u64(&buf, 56)?;
+        let size = le_u64(&buf, 56)?;
         let l_ea = le_u32(&buf, l_ea_at)? as usize;
         let l_ad = le_u32(&buf, l_ad_at)? as usize;
         let ad_off = ea_start
             .checked_add(l_ea)
             .ok_or(FoldError::Corrupt("udf: L_EA overflow"))?;
+        let ad_end = ad_off
+            .checked_add(l_ad)
+            .filter(|&end| end <= buf.len())
+            .ok_or(FoldError::Corrupt(
+                "udf: allocation descriptors out of bounds",
+            ))?;
 
         let kind = match file_type {
             FT_DIRECTORY => FileKind::Directory,
@@ -182,99 +243,99 @@ impl<S: BlockSource> Udf<S> {
             FT_SYMLINK => FileKind::Symlink,
             _ => FileKind::Other,
         };
-
-        let data = match ad_type {
-            3 => {
-                // Inline: the data is the AD area itself.
-                let n = checked_full_read_len(info_len)?;
-                let end = ad_off
-                    .checked_add(n)
-                    .ok_or(FoldError::Corrupt("udf: inline overflow"))?;
-                let bytes = buf
-                    .get(ad_off..end)
-                    .ok_or(FoldError::Corrupt("udf: inline data out of bounds"))?;
-                let mut inline = Vec::new();
-                reserve(&mut inline, bytes.len())?;
-                inline.extend_from_slice(bytes);
-                FileData::Inline(inline)
-            }
-            0 => self.parse_extents(&buf, ad_off, l_ad, 8)?,
-            1 => self.parse_extents(&buf, ad_off, l_ad, 16)?,
-            _ => {
-                return Err(FoldError::Unsupported(
-                    "udf: extended_ad allocation descriptors not supported",
-                ))
-            }
-        };
-        Ok(UdfInode {
-            lbn,
+        Ok(FileEntry {
+            block: buf,
             kind,
-            size: info_len,
-            data,
+            size,
+            ads: ad_off..ad_end,
+            ad_type,
         })
     }
 
-    /// Parse a short_ad (`stride` 8) or long_ad (`stride` 16) list into extents.
-    /// The extent position is partition-relative (short_ad) or carries an LBA +
-    /// partition ref (long_ad); with a single physical partition both resolve to
-    /// `partition_start + block`.
-    fn parse_extents(
-        &self,
-        buf: &[u8],
-        ad_off: usize,
-        l_ad: usize,
-        stride: usize,
-    ) -> Result<FileData> {
-        let ads = buf.get(ad_off..ad_off + l_ad).ok_or(FoldError::Corrupt(
+    fn file_data(&mut self, fe: &FileEntry) -> Result<FileData> {
+        let ads = fe.block.get(fe.ads.clone()).ok_or(FoldError::Corrupt(
             "udf: allocation descriptors out of bounds",
         ))?;
-        let mut ex = Vec::new();
-        reserve(&mut ex, ads.len() / stride)?;
-        for c in ads.chunks_exact(stride) {
-            let raw = u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
-            let len = raw & 0x3FFF_FFFF;
-            let etype = raw >> 30;
-            if len == 0 {
-                continue;
+        match fe.ad_type {
+            0 => self.extents(ads, 8),
+            1 => self.extents(ads, 16),
+            3 => {
+                // Inline: The data is the AD area itself.
+                let n = checked_full_read_len(fe.size)?;
+                let bytes = fe
+                    .ads
+                    .start
+                    .checked_add(n)
+                    .and_then(|end| fe.block.get(fe.ads.start..end))
+                    .ok_or(FoldError::Corrupt("udf: inline data out of bounds"))?;
+                let mut inline = Vec::new();
+                reserve(&mut inline, n)?;
+                inline.extend_from_slice(bytes);
+                Ok(FileData::Inline(inline))
             }
-            if etype == 3 {
-                return Err(FoldError::Unsupported(
-                    "udf: allocation-extent continuation not supported",
+            _ => Err(FoldError::Unsupported(
+                "udf: extended_ad allocation descriptors not supported",
+            )),
+        }
+    }
+
+    /// Parse a short_ad (`stride` 8) or long_ad (`stride` 16) list into extents,
+    /// following it into Allocation Extent Descriptors (ECMA-167 4/14.5). Both
+    /// forms address blocks of the one partition.
+    fn extents(&mut self, first: &[u8], stride: usize) -> Result<FileData> {
+        let mut ex = Vec::new();
+        let mut continuation = self.descriptors(first, stride, &mut ex)?;
+        let mut hops = 0;
+        while let Some(lbn) = continuation {
+            hops += 1;
+            if hops > MAX_CONTINUATIONS {
+                return Err(FoldError::Corrupt(
+                    "udf: allocation descriptor chain too long",
                 ));
             }
-            // short_ad: position @4; long_ad: logical block @4 (partition ref @8).
-            let block = u32::from_le_bytes([c[4], c[5], c[6], c[7]]);
-            let lbn = if etype == 0 {
-                if stride == 16 {
-                    check_partition_ref(c, 8)?;
-                }
-                Some(block)
-            } else {
-                None
-            };
-            ex.push(Extent { lbn, len });
+            let block = self.read_descriptor(lbn)?;
+            verify_tag(&block, TAG_ALLOCATION_EXTENT, lbn)?;
+            let l_ad = le_u32(&block, 20)? as usize;
+            let ads = l_ad
+                .checked_add(24)
+                .and_then(|end| block.get(24..end))
+                .ok_or(FoldError::Corrupt(
+                    "udf: allocation descriptors out of bounds",
+                ))?;
+            continuation = self.descriptors(ads, stride, &mut ex)?;
         }
         Ok(FileData::Extents(ex))
     }
 
-    /// The partition block holding byte `offset` of a node's data, which is
-    /// the location a File Identifier starting there records in its tag.
-    fn block_of(&self, inode: &UdfInode, offset: usize) -> Option<u32> {
-        let ex = match &inode.data {
-            FileData::Inline(_) => return Some(inode.lbn),
-            FileData::Extents(ex) => ex,
-        };
-        let mut start = 0u64;
-        for e in ex {
-            let into = offset as u64 - start;
-            if into < u64::from(e.len) {
-                return e
-                    .lbn?
-                    .checked_add((into / u64::from(self.block_size)) as u32);
+    /// Add one area's extents to `ex`, and return the block the list continues
+    /// in, if it does.
+    fn descriptors(&self, ads: &[u8], stride: usize, ex: &mut Vec<Extent>) -> Result<Option<u32>> {
+        for c in ads.chunks_exact(stride) {
+            let raw = le_u32(c, 0)?;
+            let len = raw & 0x3FFF_FFFF;
+            let etype = raw >> 30;
+            if len == 0 {
+                break; // ECMA-167 4/12: A zero length ends the list.
             }
-            start += u64::from(e.len);
+            // short_ad: Position @4; long_ad: Logical block @4, partition @8.
+            let block = le_u32(c, 4)?;
+            let recorded = etype == 0 || etype == 3;
+            if recorded && stride == 16 {
+                check_partition_ref(c, 8)?;
+            }
+            if etype == 3 {
+                return Ok(Some(block));
+            }
+            if ex.len() >= MAX_EXTENTS {
+                return Err(FoldError::Unsupported("udf: file has too many extents"));
+            }
+            reserve(ex, 1)?;
+            ex.push(Extent {
+                lbn: recorded.then_some(block),
+                len,
+            });
         }
-        None
+        Ok(None)
     }
 
     /// Byte offset in the source of partition block `lbn`.
@@ -284,17 +345,17 @@ impl<S: BlockSource> Udf<S> {
     }
 
     /// Read a whole directory's data, which must cover the size it claims.
-    fn read_directory(&mut self, inode: &UdfInode) -> Result<Vec<u8>> {
-        if inode.size > MAX_DIR_BYTES {
+    fn read_directory(&mut self, size: u64, data: &FileData) -> Result<Vec<u8>> {
+        if size > MAX_DIR_BYTES {
             return Err(FoldError::FileTooLarge {
-                size: inode.size,
+                size,
                 max: MAX_DIR_BYTES,
             });
         }
-        let total = checked_full_read_len(inode.size)?;
+        let total = checked_full_read_len(size)?;
         let mut out = Vec::new();
         reserve(&mut out, total)?;
-        match &inode.data {
+        match data {
             FileData::Inline(b) => out.extend_from_slice(b),
             FileData::Extents(ex) => {
                 for e in ex {
@@ -340,6 +401,7 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
             partition_start: 0,
             nodes: Vec::new(),
             by_lbn: BTreeMap::new(),
+            loaded: None,
         };
         // Walk the Main VDS for the Partition + Logical Volume descriptors.
         let mut partitions: Vec<(u16, u32)> = Vec::new(); // (number, start)
@@ -398,7 +460,11 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
         check_partition_ref(&fsd, 408)?;
         let root_icb_lb = le_u32(&fsd, 404)?; // Root Directory ICB long_ad
         let root = me.read_fe(root_icb_lb)?;
-        me.intern(root_icb_lb, root)?; // node 0
+        me.intern(Node {
+            lbn: root_icb_lb,
+            kind: root.kind,
+            size: root.size,
+        })?; // node 0
         Ok(me)
     }
 
@@ -412,38 +478,37 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
         name: &str,
         cx: &mut SubstrateCtx<'_>,
     ) -> Result<Option<NodeId>> {
-        Ok(self
-            .read_dir(dir, cx)?
-            .into_iter()
-            .find(|e| e.name == name)
-            .map(|e| e.node))
+        let Some(found) = self.read_dir(dir, cx)?.into_iter().find(|e| e.name == name) else {
+            return Ok(None);
+        };
+        if found.kind == FileKind::Other {
+            // Reports why, if this is an entry that couldn't be read.
+            self.data(found.node)?;
+        }
+        Ok(Some(found.node))
     }
 
     fn read_dir(&mut self, dir: NodeId, _cx: &mut SubstrateCtx<'_>) -> Result<Vec<DirEntry>> {
-        let inode = self.inode(dir)?;
-        if inode.kind != FileKind::Directory {
+        let data = self.data(dir)?;
+        let node = self.node(dir)?;
+        if node.kind != FileKind::Directory {
             return Err(FoldError::NotDirectory);
         }
-        let data = self.read_directory(&inode)?;
-        let fids = parse_fids(&data, MAX_DIR_ENTRIES, |p| self.block_of(&inode, p))?;
+        let bytes = self.read_directory(node.size, &data)?;
+        let blocks = BlockMap::new(node.lbn, &data, self.block_size)?;
+        let fids = parse_fids(&bytes, MAX_DIR_ENTRIES, |p| blocks.block_of(p))?;
         let mut out = Vec::new();
         reserve(&mut out, fids.len())?;
         for (name, child_lbn) in fids {
-            let node = match self.by_lbn.get(&child_lbn) {
-                Some(&node) => node,
-                None => {
-                    let child = self.read_fe(child_lbn)?;
-                    self.intern(child_lbn, child)?
-                }
-            };
-            let kind = self.inode(node)?.kind;
+            let node = self.child(child_lbn)?;
+            let kind = self.node(node)?.kind;
             out.push(DirEntry { name, node, kind });
         }
         Ok(out)
     }
 
     fn metadata(&mut self, node: NodeId, _cx: &mut SubstrateCtx<'_>) -> Result<Metadata> {
-        let inode = self.inode(node)?;
+        let inode = self.node(node)?;
         Ok(Metadata {
             kind: inode.kind,
             size: inode.size,
@@ -458,7 +523,8 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
         buf: &mut [u8],
         _cx: &mut SubstrateCtx<'_>,
     ) -> Result<usize> {
-        let inode = self.inode(node)?;
+        let data = self.data(node)?;
+        let inode = self.node(node)?;
         if inode.kind == FileKind::Directory {
             return Err(FoldError::IsDirectory);
         }
@@ -466,7 +532,7 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
             return Ok(0);
         }
         let want = core::cmp::min(buf.len() as u64, inode.size - off) as usize;
-        match &inode.data {
+        match &*data {
             FileData::Inline(b) => {
                 // The recorded size is a claim; the inline bytes can be fewer.
                 let tail = usize::try_from(off)
@@ -506,6 +572,53 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
                 Ok(produced)
             }
         }
+    }
+}
+
+/// Which partition block each byte of a directory came from: The location a
+/// File Identifier starting there records in its tag.
+struct BlockMap {
+    /// The end offset of each extent and its first block; inline data has the
+    /// File Entry's.
+    extents: Vec<(u64, Option<u32>)>,
+    inline: Option<u32>,
+    block_size: u64,
+}
+
+impl BlockMap {
+    fn new(fe_lbn: u32, data: &FileData, block_size: u32) -> Result<Self> {
+        let mut extents = Vec::new();
+        let inline = match data {
+            FileData::Inline(_) => Some(fe_lbn),
+            FileData::Extents(ex) => {
+                reserve(&mut extents, ex.len())?;
+                let mut end = 0u64;
+                for e in ex {
+                    end += u64::from(e.len);
+                    extents.push((end, e.lbn));
+                }
+                None
+            }
+        };
+        Ok(BlockMap {
+            extents,
+            inline,
+            block_size: u64::from(block_size),
+        })
+    }
+
+    fn block_of(&self, offset: usize) -> Option<u32> {
+        if self.inline.is_some() {
+            return self.inline;
+        }
+        let offset = offset as u64;
+        let i = self.extents.partition_point(|&(end, _)| end <= offset);
+        let &(_, lbn) = self.extents.get(i)?;
+        let start = match i.checked_sub(1) {
+            Some(before) => self.extents.get(before)?.0,
+            None => 0,
+        };
+        lbn?.checked_add(u32::try_from((offset - start) / self.block_size).ok()?)
     }
 }
 

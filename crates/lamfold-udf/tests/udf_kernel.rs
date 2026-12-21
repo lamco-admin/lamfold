@@ -19,3 +19,13 @@ fn reads_512_byte_blocks() {
     assert_eq!(read("/readme.txt").unwrap(), b"udf 512 root file\n");
     assert_eq!(read("/sub/inner.txt").unwrap(), b"udf 512 nested file\n");
 }
+
+#[test]
+fn follows_the_kernel_s_continued_allocation_lists() {
+    for (path, flip) in [("/frag/a", 0u8), ("/frag/b", 0xFF)] {
+        let want: Vec<u8> = (0..60 * 512usize)
+            .map(|i| ((i / 512 + i) & 0xFF) as u8 ^ flip)
+            .collect();
+        assert!(read(path).unwrap() == want, "{path}");
+    }
+}

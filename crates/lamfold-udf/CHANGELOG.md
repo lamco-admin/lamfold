@@ -15,6 +15,11 @@ All notable changes to lamfold-udf are documented here. The format is based on
 
 ### Fixed
 
+- Allocation-extent continuation is followed. A directory of a few thousand
+  entries the kernel wrote, or one holding a fragmented file, couldn't be read
+  and neither could its parent.
+- A File Entry that can't be read no longer fails its directory's listing. It
+  lists as `Other`, and reading it returns the reason.
 - A block address (a 32-bit partition start plus a 32-bit block number) that
   would wrap is refused. The five sites that added them (extent, file set, root
   ICB and directory entries) go through one checked helper.

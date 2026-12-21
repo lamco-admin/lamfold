@@ -368,3 +368,60 @@ fn a_reference_to_a_second_partition_is_refused() {
     v.fe(2, FILE, LONG, 5, &ad);
     assert!(matches!(read(&v.img, "/a"), Err(FoldError::Corrupt(_))));
 }
+
+// Allocation-extent continuation, and entries that can't be read.
+
+/// An Allocation Extent Descriptor at `lbn` holding `ads`.
+fn aed(v: &mut Vol, lbn: u32, ads: &[u8]) {
+    let mut d = vec![0u8; 24 + ads.len()];
+    put32(&mut d, 20, ads.len() as u32);
+    d[24..].copy_from_slice(ads);
+    seal(&mut d, 258, lbn);
+    v.put(lbn, &d);
+}
+
+/// A long_ad that continues the list at `lbn`.
+fn next(lbn: u32) -> [u8; 16] {
+    let mut a = long_ad(2048, lbn);
+    a[3] |= 0xC0;
+    a
+}
+
+#[test]
+fn a_continued_allocation_list_is_followed() {
+    let mut v = Vol::new(2048);
+    v.dir(ROOT, &[(&latin("a"), 2)]);
+    for (lbn, byte) in [(3, b'x'), (4, b'y'), (5, b'z')] {
+        v.put(lbn, &[byte; 2048]);
+    }
+    v.fe(
+        2,
+        FILE,
+        LONG,
+        3 * 2048,
+        &[long_ad(2048, 3), next(10)].concat(),
+    );
+    aed(&mut v, 10, &[long_ad(2048, 4), next(11)].concat());
+    aed(&mut v, 11, &long_ad(2048, 5));
+    let got = read(&v.img, "/a").unwrap();
+    assert_eq!(got, [[b'x'; 2048], [b'y'; 2048], [b'z'; 2048]].concat());
+}
+
+#[test]
+fn a_looping_allocation_list_ends() {
+    let mut v = Vol::new(2048);
+    v.dir(ROOT, &[(&latin("a"), 2)]);
+    v.fe(2, FILE, LONG, 4096, &next(10));
+    aed(&mut v, 10, &next(10));
+    assert!(matches!(read(&v.img, "/a"), Err(FoldError::Corrupt(_))));
+}
+
+#[test]
+fn one_unreadable_child_does_not_fail_the_listing() {
+    let mut v = Vol::new(2048);
+    v.dir(ROOT, &[(&latin("bad"), 3), (&latin("good"), 2)]);
+    v.file(2, b"alpha");
+    assert_eq!(names(&v.img, "/").unwrap(), ["bad", "good"]);
+    assert_eq!(read(&v.img, "/good").unwrap(), b"alpha");
+    assert!(read(&v.img, "/bad").is_err());
+}
