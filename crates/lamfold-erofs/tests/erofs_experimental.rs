@@ -36,6 +36,12 @@ fn refused(img: &[u8], what: &str) {
 fn the_default_accepts_experimental_layouts() {
     assert!(ReadPolicy::default().allow_experimental);
     assert!(open(fixture!("bits48_94_lz4hc.erofs"), ReadPolicy::default()).is_ok());
+}
+
+/// The box of this image is lz4 compressed, and opening reads the root from it.
+#[cfg(feature = "lz4")]
+#[test]
+fn the_default_opens_a_metabox_volume() {
     assert!(open(fixture!("metabox_94_lz4hc.erofs"), ReadPolicy::default()).is_ok());
 }
 
