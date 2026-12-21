@@ -3,7 +3,8 @@
 use alloc::vec::Vec;
 
 use lamfold::{
-    decode_into, lz4_block_with_dict_into, microlzma_block_decode_into, Codec, FoldError, Result,
+    decode_into, lz4_block_with_dict_into, microlzma_block_decode_into_with_dict_limit, Codec,
+    FoldError, Result,
 };
 
 use crate::zmap::{Extent, LC_HEAD1, LC_HEAD2, LC_PLAIN, PCLUSTER_MAX_DECODED};
@@ -224,5 +225,14 @@ fn lzma_pcluster(span: &[u8], out: &mut [u8], dict_size: u32) -> Result<()> {
     if props > LZMA_PROPS_MAX {
         return Err(FoldError::Corrupt("erofs lzma: invalid properties byte"));
     }
-    microlzma_block_decode_into(stream, props, dict_size, out)
+    // The window is max(dict_size, output length). The format caps the
+    // dictionary at 8 MiB when the volume is opened and the output at 12 MiB
+    // here, so 12 MiB is the most a valid stream needs.
+    microlzma_block_decode_into_with_dict_limit(
+        stream,
+        props,
+        dict_size,
+        out,
+        PCLUSTER_MAX_DECODED as usize,
+    )
 }

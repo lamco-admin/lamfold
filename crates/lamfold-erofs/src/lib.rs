@@ -46,6 +46,7 @@
 
 extern crate alloc;
 
+mod crc32c;
 mod erofs;
 mod extent_cache;
 mod pcluster;

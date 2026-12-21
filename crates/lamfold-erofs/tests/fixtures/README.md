@@ -23,3 +23,6 @@ something its bytes don't back, and the tests pin what the reader does about it.
 `--chunksize=8192 -E force-chunk-indexes` (8-byte chunk indexes on one device)
 from the tree `chunk-indexes-tree.py` writes; `chunk_indexes.sha256` lists each
 file's SHA-256, size and path.
+
+`hole_full.erofs` was edited after mkfs wrote it (a hole bit set in one index
+entry) and its superblock checksum recomputed, so it still opens.

@@ -66,6 +66,19 @@ All notable changes to lamfold-erofs are documented here. The format is based on
 
 ### Added
 
+- **The superblock checksum is verified.** An image whose `feature_compat` has
+  `SB_CHKSUM` (mkfs sets it by default) is refused with `Corrupt` when the
+  CRC-32C of the superblock block doesn't match, so a flipped bit in a field the
+  reader uses is caught at open instead of surfacing as a misread. The CRC covers
+  the block from byte 1024 with the checksum field read as zero, starts at `!0`
+  and has no final inversion. Images without the flag are accepted as before. The
+  table is built at compile time, so there is no new dependency. A fixture that
+  was edited after mkfs wrote it (`hole_full.erofs`) had its checksum redone.
+- **The LZMA dictionary cap.** A superblock LZMA config with a dictionary above
+  8 MiB (`Z_EROFS_LZMA_MAX_DICT_SIZE`, eight times the 1 MiB pcluster cap) is
+  `Corrupt`, and the substrate's `microlzma_block_decode_into_with_dict_limit`
+  is given the 12 MiB window a valid stream can need (the larger of the
+  dictionary and the pcluster's output).
 - **8-byte chunk indexes on a single device.** erofs-utils 1.9 writes them with
   `-E force-chunk-indexes`, and 0.1.3 refused every chunk-based file of such an
   image with `Unsupported("erofs: chunk indexes not supported")`. The 0.1.3 notes

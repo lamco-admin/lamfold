@@ -17,6 +17,7 @@ use lamfold::{
     SubstrateCtx,
 };
 
+use crate::crc32c;
 use crate::extent_cache::ExtentCache;
 use crate::pcluster::{decode_extent, zeroed_buffer, DecodeContext};
 use crate::policy::ReadPolicy;
@@ -26,6 +27,8 @@ const SUPER_OFFSET: u64 = 1024;
 const MAGIC: u32 = 0xE0F5_E1E2;
 
 // Superblock fields read at open, as offsets into the 128-byte superblock.
+const SB_CHECKSUM: usize = 4;
+const SB_FEATURE_COMPAT: usize = 8;
 const SB_FEATURE_INCOMPAT: usize = 80;
 const SB_EXTRA_DEVICES: usize = 86;
 const SB_PACKED_NID: usize = 96;
@@ -34,6 +37,11 @@ const SB_PACKED_NID: usize = 96;
 // COMPR_CFGS and BIG_PCLUSTER, 0x8 DEVICE_TABLE and COMPR_HEAD2, 0x20 FRAGMENTS
 // and DEDUPE), so for those the superblock fields decide: an extra device
 // count for the device table, a packed inode for fragments.
+/// `feature_compat` bit 0: The superblock carries a CRC-32C.
+const COMPAT_SB_CHKSUM: u32 = 0x0000_0001;
+/// `Z_EROFS_LZMA_MAX_DICT_SIZE` in `erofs_fs.h`: eight times the 1 MiB pcluster
+/// cap. A larger LZMA dictionary in the superblock config is corrupt.
+const LZMA_MAX_DICT_SIZE: u32 = 8 << 20;
 const INCOMPAT_48BIT: u32 = 0x0080;
 const INCOMPAT_METABOX: u32 = 0x0100;
 const INCOMPAT_KNOWN: u32 = 0x01ff;
@@ -329,14 +337,14 @@ impl<S: BlockSource> Erofs<S> {
     /// Parse the MicroLZMA window from `z_erofs_lzma_cfgs` once at open. Leaves
     /// `lzma_dict_size` `None` when the volume declares no LZMA or an unvalidated
     /// config `format`, so an LZMA-head inode refuses cleanly instead of guessing.
-    fn parse_lzma_cfg(&mut self) {
+    fn parse_lzma_cfg(&mut self) -> Result<()> {
         let mut algs = [0u8; 2];
         if self.src.read_at(COMPR_ALGS_OFF, &mut algs).is_err() {
-            return;
+            return Ok(());
         }
         let algs = u16::from_le_bytes(algs);
         if algs & COMPR_ALG_LZMA_BIT == 0 {
-            return;
+            return Ok(());
         }
         // Config blobs follow the superblock in ascending algorithm-bit order,
         // each `{ __le16 size }{ payload[size] }`. Walk to the LZMA (bit 1) blob.
@@ -347,24 +355,30 @@ impl<S: BlockSource> Erofs<S> {
             }
             let mut sz = [0u8; 2];
             if self.src.read_at(cur, &mut sz).is_err() {
-                return;
+                return Ok(());
             }
             let size = u64::from(u16::from_le_bytes(sz));
             if alg == ALGO_LZMA_BIT {
                 let mut pay = [0u8; 6];
                 if self.src.read_at(cur + 2, &mut pay).is_err() {
-                    return;
+                    return Ok(());
                 }
                 let dict = u32::from_le_bytes([pay[0], pay[1], pay[2], pay[3]]);
                 let format = u16::from_le_bytes([pay[4], pay[5]]);
                 // A non-zero format would put the props byte on disk (unvalidated).
                 if format == 0 {
+                    if dict > LZMA_MAX_DICT_SIZE {
+                        return Err(FoldError::Corrupt(
+                            "erofs: lzma dictionary above the format's 8 MiB cap",
+                        ));
+                    }
                     self.lzma_dict_size = Some(dict);
                 }
-                return;
+                return Ok(());
             }
             cur += 2 + size;
         }
+        Ok(())
     }
 
     /// The compression map header of a compressed inode, parsed once.
@@ -538,6 +552,9 @@ impl<S: BlockSource> Erofs<S> {
             return Err(FoldError::Corrupt("erofs: implausible blkszbits"));
         }
         let block_size = 1u64 << blkszbits;
+        if le_u32(&sb, SB_FEATURE_COMPAT)? & COMPAT_SB_CHKSUM != 0 {
+            verify_superblock_checksum(&mut src, block_size, le_u32(&sb, SB_CHECKSUM)?)?;
+        }
         let incompat = le_u32(&sb, SB_FEATURE_INCOMPAT)?;
         refuse_unsupported_features(&sb, incompat)?;
         let root_nid = u64::from(le_u16(&sb, 14)?);
@@ -558,7 +575,7 @@ impl<S: BlockSource> Erofs<S> {
                 + SB_BASE_SIZE
                 + u64::from(sb[SB_EXTSLOTS]) * SB_EXTSLOT_SIZE,
         };
-        me.parse_lzma_cfg();
+        me.parse_lzma_cfg()?;
         me.parse_inode(root_nid)?;
         Ok(me)
     }
@@ -718,6 +735,47 @@ impl<S: BlockSource> FoldFrontend<S> for Erofs<S> {
         self.read_inode_data(node, 0, &mut target)?;
         Ok(Some(target))
     }
+}
+
+/// Check the superblock's CRC-32C. It covers the block that holds the
+/// superblock from byte 1024 (the boot area before it is left to boot
+/// sectors), or, for blocks of 1024 bytes or less, one block's worth of bytes
+/// from byte 1024, with the checksum field read as zero. Initial value `!0`, no
+/// final inversion (erofs-utils `lib/super.c`, v1.9.4, MIT option).
+fn verify_superblock_checksum<S: BlockSource>(
+    src: &mut S,
+    block_size: u64,
+    stored: u32,
+) -> Result<()> {
+    let len = if block_size > SUPER_OFFSET {
+        block_size - SUPER_OFFSET
+    } else {
+        block_size
+    };
+    if src.len() < SUPER_OFFSET + len {
+        return Err(FoldError::Corrupt("erofs: superblock block truncated"));
+    }
+    let mut crc = !0u32;
+    let mut done = 0u64;
+    let mut chunk = [0u8; 1024];
+    while done < len {
+        let n = core::cmp::min(len - done, chunk.len() as u64) as usize;
+        let part = chunk
+            .get_mut(..n)
+            .ok_or(FoldError::Corrupt("erofs: superblock chunk"))?;
+        src.read_at(SUPER_OFFSET + done, part)?;
+        if done == 0 {
+            if let Some(field) = part.get_mut(SB_CHECKSUM..SB_CHECKSUM + 4) {
+                field.fill(0);
+            }
+        }
+        crc = crc32c::update(crc, part);
+        done += n as u64;
+    }
+    if crc != stored {
+        return Err(FoldError::Corrupt("erofs: superblock checksum mismatch"));
+    }
+    Ok(())
 }
 
 /// Refuse at open what this reader can't read correctly anywhere in the
