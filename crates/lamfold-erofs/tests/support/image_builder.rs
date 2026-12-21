@@ -49,7 +49,8 @@ impl Builder {
     pub fn new(blkszbits: u8, meta_blocks: usize, incompat: u32, devices: Vec<DeviceSlot>) -> Self {
         let bs = 1usize << blkszbits;
         let table = 1024 + 128;
-        let first_inode = (table + 128 * devices.len() + 31) & !31;
+        // Leave the 144-byte superblock (one extension slot) clear of the inodes.
+        let first_inode = ((1024 + 144).max(table + 128 * devices.len()) + 31) & !31;
         assert!(first_inode < meta_blocks * bs, "metadata area too small");
         let mut b = Self {
             bs,
@@ -215,6 +216,15 @@ impl Builder {
         self.inode(extended, S_IFREG | 0o644, size, 1, 0, &tail)
     }
 
+    /// A full-index (legacy) compressed regular file: `records` are the 8-byte
+    /// lcluster index entries, `advise` the map header's advise bits.
+    pub fn full_index_file(&mut self, size: u64, advise: u16, records: &[u8]) -> u64 {
+        let mut tail = vec![0u8; 16];
+        put(&mut tail, 4, &advise.to_le_bytes());
+        tail.extend_from_slice(records);
+        self.inode(false, S_IFREG | 0o644, size, 1, 0, &tail)
+    }
+
     pub fn finish(mut self) -> Vec<u8> {
         let blocks = (self.meta_blocks + self.data.len() / self.bs) as u32;
         let mut img = std::mem::take(&mut self.img);
@@ -302,4 +312,19 @@ pub fn dump(name: &str, img: &[u8]) {
     if let Ok(dir) = std::env::var("LAMFOLD_DUMP_IMAGES") {
         std::fs::write(std::path::Path::new(&dir).join(name), img).unwrap();
     }
+}
+
+/// One 8-byte full-index entry: `kind` 0 PLAIN, 1 HEAD1, 2 NONHEAD, 3 HEAD2.
+pub fn lcluster_entry(
+    kind: u16,
+    flags: u16,
+    clusterofs: u16,
+    blkaddr_or_delta: [u16; 2],
+) -> [u8; 8] {
+    let mut e = [0u8; 8];
+    put(&mut e, 0, &(kind | flags).to_le_bytes());
+    put(&mut e, 2, &clusterofs.to_le_bytes());
+    put(&mut e, 4, &blkaddr_or_delta[0].to_le_bytes());
+    put(&mut e, 6, &blkaddr_or_delta[1].to_le_bytes());
+    e
 }

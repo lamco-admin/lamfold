@@ -109,14 +109,6 @@ fn blocks_smaller_than_4k() {
     check_tree(fixture!("blk2048_lz4hc.erofs"), 3, 30000);
 }
 
-fn refused(img: &'static [u8]) -> &'static str {
-    match open(img) {
-        Err(FoldError::Unsupported(why)) => why,
-        Err(e) => panic!("expected Unsupported, got {e:?}"),
-        Ok(_) => panic!("opened"),
-    }
-}
-
 /// Every regular file under `dir`, read whole; returns how many there were.
 fn read_every_file(
     fs: &mut Erofs<SliceSource<'static>>,
@@ -159,20 +151,4 @@ fn fragment_images_open_and_read() {
         let root = fs.root();
         assert!(read_every_file(&mut fs, &mut cx, root) > 0);
     }
-}
-
-/// Metabox is refused at open until it is read; the 48-bit layout, which was
-/// refused here, opens (its reads are in `erofs_48bit.rs`).
-#[test]
-fn unsupported_layouts_are_refused_at_open() {
-    assert!(refused(fixture!("refuse_metabox.erofs")).contains("metabox"));
-    let mut cache = BlockCache::new(0);
-    let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
-    let mut fs = Erofs::open(SliceSource::new(fixture!("refuse_48bit.erofs")), &mut cx).unwrap();
-    let root = fs.root();
-    assert!(!fs.read_dir(root, &mut cx).unwrap().is_empty());
 }

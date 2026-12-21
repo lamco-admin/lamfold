@@ -73,8 +73,10 @@ const LI_D0_CBLKCNT: u16 = 1 << 11;
 /// more bytes than this file's extent takes (deduplicated data shared with
 /// another file).
 const LI_PARTIAL_REF: u16 = 1 << 15;
-/// Full-index HEAD bit 14, added in Linux 7.2: The pcluster is a hole. No
-/// released erofs-utils writes it, so it is refused rather than guessed.
+/// Full-index HEAD bit 14, `Z_EROFS_LI_HOLE` (Linux 7.2): The pcluster "can also
+/// be regarded as a HOLE". No released erofs-utils writes it, and the header says
+/// no more, so a hole pcluster reads as zeros and nothing is read for it; that
+/// is the header's reading and not tool-verified.
 const LI_HOLE: u16 = 1 << 14;
 
 /// Index entries a backward walk from a NONHEAD to its HEAD may visit. A valid
@@ -89,6 +91,8 @@ struct Lcluster {
     pblk: u64,
     cblks: u32,
     partial_ref: bool,
+    /// A full-index HEAD with the hole bit.
+    hole: bool,
     /// Byte position just past the index record, or pack of records, that holds
     /// this entry: where ztailpacking's inline data starts.
     next_pack: u64,
@@ -630,11 +634,9 @@ impl ZGeometry {
                 pblk: 0,
                 cblks,
                 partial_ref: false,
+                hole: false,
                 next_pack: pos.saturating_add(8),
             });
-        }
-        if advise & LI_HOLE != 0 {
-            return Err(FoldError::Unsupported("erofs: hole pcluster not supported"));
         }
         let clusterofs = u64::from(u16::from_le_bytes([e[2], e[3]]));
         if clusterofs >= self.lcluster_size() {
@@ -647,6 +649,7 @@ impl ZGeometry {
             pblk: u64::from(u32::from_le_bytes([e[4], e[5], e[6], e[7]])),
             cblks: 0,
             partial_ref: advise & LI_PARTIAL_REF != 0,
+            hole: advise & LI_HOLE != 0,
             next_pack: pos.saturating_add(8),
         })
     }
@@ -707,6 +710,7 @@ impl ZGeometry {
                 pblk: 0,
                 cblks: 0,
                 partial_ref: false,
+                hole: false,
                 next_pack,
             };
             if lookahead {
@@ -761,6 +765,7 @@ impl ZGeometry {
             pblk: u64::from(base) + u64::from(nblk),
             cblks: 0,
             partial_ref: false,
+            hole: false,
             next_pack,
         })
     }
@@ -843,6 +848,15 @@ impl ZGeometry {
             self.algos[0]
         };
 
+        if m.hole {
+            let llen = self.extent_length(src, head_lcn, la)?;
+            let mut hole = self.hole_extent(la, la.saturating_add(llen))?;
+            hole.llen = llen;
+            if off < hole.la || off - hole.la >= hole.llen {
+                return Err(FoldError::Corrupt("erofs: offset outside its pcluster"));
+            }
+            return Ok(hole);
+        }
         let is_tail = !matches!(self.tail, Tail::None) && head_lcn == self.tail_head;
         let mut ext = match self.tail {
             Tail::Fragment { off: frag } if is_tail => self.fragment_extent(la, frag, ty),

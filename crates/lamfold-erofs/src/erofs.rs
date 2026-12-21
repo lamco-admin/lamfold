@@ -48,6 +48,13 @@ const SB_DEVT_SLOTOFF: usize = 88;
 const SB_PACKED_NID: usize = 96;
 /// With the 48-bit layout: the root's nid when non-zero (else the 16-bit one).
 const SB_ROOTNID_8B: usize = 112;
+/// The METABOX inode's nid, in the first superblock extension slot, which only a
+/// superblock with `sb_extslots` of 1 or more has.
+const SB_METABOX_NID: u64 = 128;
+/// A nid with this bit set (`EROFS_DIRENT_NID_METABOX_BIT`) names an inode kept
+/// in the metabox, at byte `(nid & mask) * 32` of the metabox inode's data.
+const NID_METABOX_BIT: u64 = 1 << 63;
+const NID_MASK: u64 = NID_METABOX_BIT - 1;
 
 // `feature_incompat` bits. Three values carry two features each (0x2 is
 // COMPR_CFGS and BIG_PCLUSTER, 0x8 DEVICE_TABLE and COMPR_HEAD2, 0x20 FRAGMENTS
@@ -55,6 +62,8 @@ const SB_ROOTNID_8B: usize = 112;
 // count for the device table, a packed inode number for fragments.
 /// `feature_compat` bit 0: The superblock carries a CRC-32C.
 const COMPAT_SB_CHKSUM: u32 = 0x0000_0001;
+/// `feature_compat` bit 3: The shared xattr area is in the metabox.
+const COMPAT_SHARED_EA_IN_METABOX: u32 = 0x0000_0008;
 /// `Z_EROFS_LZMA_MAX_DICT_SIZE` in `erofs_fs.h`: eight times the 1 MiB pcluster
 /// cap. A larger LZMA dictionary in the superblock config is corrupt.
 const LZMA_MAX_DICT_SIZE: u32 = 8 << 20;
@@ -135,6 +144,9 @@ struct ErofsInode {
     /// The compression map header, parsed on the first read of a compressed inode.
     zgeo: Option<ZGeometry>,
     zcursor: Cursor,
+    /// The inode, and so its header, xattrs, index and inline data, is in the
+    /// metabox rather than the metadata area.
+    in_box: bool,
     /// Where the inline xattr area starts and how long it is (0 for none).
     xattr_off: u64,
     xattr_size: u64,
@@ -177,6 +189,9 @@ pub struct Erofs<S: BlockSource> {
     /// The 48-bit layout: block addresses in inodes and chunk indexes have a
     /// high half.
     bits48: bool,
+    /// The metabox inode's nid and size, for a volume that has one.
+    metabox: Option<(u64, u64)>,
+    compat: u32,
 }
 
 /// The byte offset of block `blk` of a device. A 48-bit block address times a
@@ -184,6 +199,28 @@ pub struct Erofs<S: BlockSource> {
 fn block_offset(blk: u64, block_size: u64) -> Result<u64> {
     blk.checked_mul(block_size)
         .ok_or(FoldError::Corrupt("erofs: block address out of range"))
+}
+
+/// The metadata a compressed inode's index and an inode's xattrs are read from,
+/// as a source: The main device, or the metabox. It lets the code that walks
+/// those structures stay ignorant of where they are.
+struct MetaView<'a, S: BlockSource> {
+    fs: &'a mut Erofs<S>,
+    in_box: bool,
+}
+
+impl<S: BlockSource> BlockSource for MetaView<'_, S> {
+    fn len(&self) -> u64 {
+        if self.in_box {
+            self.fs.metabox.map_or(0, |(_, size)| size)
+        } else {
+            self.fs.src.len()
+        }
+    }
+
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<()> {
+        self.fs.read_meta(self.in_box, offset, buf)
+    }
 }
 
 /// Both operands come from the image (a block address and a file offset up to
@@ -201,13 +238,20 @@ impl<S: BlockSource> Erofs<S> {
         // `nid` is an attacker-controlled `le_u64` straight from a dirent, so guard
         // the inode-offset arithmetic — an out-of-range nid must surface as Corrupt,
         // not panic (debug / overflow-checked builds) or wrap (release).
-        let off = nid
+        let in_box = nid & NID_METABOX_BIT != 0;
+        let slot = (nid & NID_MASK)
             .checked_mul(32)
-            .and_then(|x| self.meta_off.checked_add(x))
             .ok_or(FoldError::Corrupt("erofs: inode offset overflow"))?;
+        let off = if in_box {
+            slot
+        } else {
+            self.meta_off
+                .checked_add(slot)
+                .ok_or(FoldError::Corrupt("erofs: inode offset overflow"))?
+        };
         let mut hdr = [0u8; 64];
         // compact inodes are 32 B; read 32 first, then the rest if extended.
-        self.src.read_at(off, &mut hdr[..32])?;
+        self.read_meta(in_box, off, &mut hdr[..32])?;
         let format = le_u16(&hdr, 0)?;
         if format & !I_FORMAT_ALL != 0 {
             return Err(FoldError::Unsupported("erofs: unsupported i_format bits"));
@@ -215,8 +259,7 @@ impl<S: BlockSource> Erofs<S> {
         let extended = format & 1 != 0;
         let inode_size = if extended { 64 } else { 32 };
         if extended {
-            self.src
-                .read_at(offset_on_disk(off, 32)?, &mut hdr[32..64])?;
+            self.read_meta(in_box, offset_on_disk(off, 32)?, &mut hdr[32..64])?;
         }
         let xattr_icount = le_u16(&hdr, 2)?;
         let xattr_size = if xattr_icount == 0 {
@@ -278,6 +321,7 @@ impl<S: BlockSource> Erofs<S> {
                 inline_off,
                 zgeo: None,
                 zcursor: Cursor::default(),
+                in_box,
                 xattr_off: off + inode_size,
                 xattr_size,
                 external: None,
@@ -288,6 +332,28 @@ impl<S: BlockSource> Erofs<S> {
 
     fn inode(&self, nid: u64) -> Result<&ErofsInode> {
         self.inodes.get(&nid).ok_or(FoldError::NotFound)
+    }
+
+    /// Fill `buf` from the metadata stream `in_box` selects: The main device, or
+    /// the data of the metabox inode, which is an ordinary regular file (and so
+    /// may be compressed) that the main device holds.
+    fn read_meta(&mut self, in_box: bool, off: u64, buf: &mut [u8]) -> Result<()> {
+        if !in_box {
+            return self.src.read_at(off, buf);
+        }
+        let (nid, size) = self.metabox.ok_or(FoldError::Corrupt(
+            "erofs: metabox nid on a volume without one",
+        ))?;
+        off.checked_add(buf.len() as u64)
+            .filter(|&end| end <= size)
+            .ok_or(FoldError::Corrupt(
+                "erofs: metadata past the end of the metabox",
+            ))?;
+        let n = self.read_inode_data(nid, off, buf)?;
+        if n != buf.len() {
+            return Err(FoldError::Corrupt("erofs: short read of the metabox"));
+        }
+        Ok(())
     }
 
     /// Where data at `pa` is: `device_id` 0 is the unified address space, in
@@ -363,6 +429,7 @@ impl<S: BlockSource> Erofs<S> {
         let size = inode.size;
         let raw_blkaddr = inode.raw_blkaddr;
         let inline_off = inode.inline_off;
+        let in_box = inode.in_box;
         if off >= size {
             return Ok(0);
         }
@@ -403,7 +470,7 @@ impl<S: BlockSource> Erofs<S> {
                     if in_blocks {
                         self.read_data(0, disk, seg)?;
                     } else {
-                        self.src.read_at(disk, seg)?;
+                        self.read_meta(in_box, disk, seg)?;
                     }
                     p = seg_end;
                 }
@@ -413,7 +480,7 @@ impl<S: BlockSource> Erofs<S> {
                 self.read_compressed(nid, off, end, buf)?;
                 Ok(total)
             }
-            CHUNK_BASED => self.read_chunked(raw_blkaddr, inline_off, off, end, buf),
+            CHUNK_BASED => self.read_chunked(raw_blkaddr, (inline_off, in_box), off, end, buf),
             _ => Err(FoldError::Unsupported("erofs: unknown datalayout")),
         }
     }
@@ -431,7 +498,7 @@ impl<S: BlockSource> Erofs<S> {
     fn read_chunked(
         &mut self,
         raw_blkaddr: u64,
-        inline_off: u64,
+        (inline_off, in_box): (u64, bool),
         off: u64,
         end: u64,
         buf: &mut [u8],
@@ -475,7 +542,7 @@ impl<S: BlockSource> Erofs<S> {
                 .ok_or(FoldError::Corrupt("erofs: chunk table offset out of range"))?;
             let (device_id, hole) = if unit == 8 {
                 let mut e = [0u8; 8];
-                self.src.read_at(entry_pos, &mut e)?;
+                self.read_meta(in_box, entry_pos, &mut e)?;
                 // Bytes 0..2 are the high half of a 48-bit address, 2..4 the
                 // device id.
                 let lo = u64::from(u32::from_le_bytes([e[4], e[5], e[6], e[7]]));
@@ -488,7 +555,7 @@ impl<S: BlockSource> Erofs<S> {
                 )
             } else {
                 let mut e = [0u8; 4];
-                self.src.read_at(entry_pos, &mut e)?;
+                self.read_meta(in_box, entry_pos, &mut e)?;
                 let blkaddr = u64::from(u32::from_le_bytes(e));
                 (0, (blkaddr != ADDR_MASK_32).then_some(blkaddr))
             };
@@ -563,7 +630,9 @@ impl<S: BlockSource> Erofs<S> {
             .checked_add(7)
             .map(|x| x & !7)
             .ok_or(FoldError::Corrupt("erofs: index offset out of range"))?;
-        let geo = ZGeometry::read(&mut self.src, layout, size, self.blkszbits, header_off)?;
+        let (blkszbits, in_box) = (self.blkszbits, inode.in_box);
+        let mut view = MetaView { fs: self, in_box };
+        let geo = ZGeometry::read(&mut view, layout, size, blkszbits, header_off)?;
         if let Some(inode) = self.inodes.get_mut(&nid) {
             inode.zgeo = Some(geo);
         }
@@ -585,7 +654,8 @@ impl<S: BlockSource> Erofs<S> {
         while p < end {
             if self.extents.covering(nid, p).is_none() {
                 let mut cursor = self.inode(nid)?.zcursor;
-                let mapped = geo.map_extent(&mut self.src, p, &mut cursor);
+                let in_box = self.inode(nid)?.in_box;
+                let mapped = geo.map_extent(&mut MetaView { fs: self, in_box }, p, &mut cursor);
                 if let Some(inode) = self.inodes.get_mut(&nid) {
                     inode.zcursor = cursor;
                 }
@@ -688,14 +758,26 @@ impl<S: BlockSource> Erofs<S> {
         // A pcluster's blocks may run past the end of a source that stops at the
         // last compressed byte; the stream is right-aligned or padded, so what
         // remains is what the decoder needs.
-        let (device, pa, room) = self.locate_data(0, ext.pa)?;
+        // An inline pcluster is in the inode's own metadata, which for an inode
+        // in the metabox is the metabox, not the main device.
+        let in_box = ext.origin == Origin::Inline && self.inode(nid)?.in_box;
+        let (device, pa, room) = if in_box {
+            (0, ext.pa, ext.plen)
+        } else {
+            self.locate_data(0, ext.pa)?
+        };
         let avail = core::cmp::min(ext.plen, room);
         if avail == 0 {
             return Err(FoldError::Corrupt("erofs: pcluster span out of range"));
         }
         let mut span = core::mem::take(&mut self.scratch);
-        let read = zeroed_buffer(&mut span, avail)
-            .and_then(|()| self.read_located(device, pa, room, &mut span));
+        let read = zeroed_buffer(&mut span, avail).and_then(|()| {
+            if in_box {
+                self.read_meta(true, pa, &mut span)
+            } else {
+                self.read_located(device, pa, room, &mut span)
+            }
+        });
         let mut out = Vec::new();
         let decoded = read
             .and_then(|()| zeroed_buffer(&mut out, ext.llen))
@@ -850,6 +932,8 @@ impl<S: BlockSource> Erofs<S> {
             devices: Vec::new(),
             device_id_mask: 0,
             bits48,
+            metabox: None,
+            compat: le_u32(&sb, SB_FEATURE_COMPAT)?,
         };
         // The count counts only with the table bit; erofs-utils reads it that way.
         let extra = if incompat & INCOMPAT_DEVICE_TABLE != 0 {
@@ -876,6 +960,12 @@ impl<S: BlockSource> Erofs<S> {
         if incompat & INCOMPAT_COMPR_CFGS != 0 {
             me.parse_lzma_cfg()?;
         }
+        if le_u64(&sb, SB_PACKED_NID)? & NID_METABOX_BIT != 0 {
+            return Err(FoldError::Corrupt("erofs: packed nid in the metabox"));
+        }
+        if incompat & INCOMPAT_METABOX != 0 {
+            me.open_metabox(sb[SB_EXTSLOTS])?;
+        }
         me.parse_inode(root_nid)?;
         Ok(me)
     }
@@ -899,11 +989,47 @@ impl<S: BlockSource> Erofs<S> {
             off: inode.xattr_off,
             len: inode.xattr_size,
         };
-        let found = find_external_data(&mut self.src, &self.xattr_areas, &inline)?;
+        let in_box = inode.in_box;
+        // The inline entries and the shared area are read from one place. A
+        // volume that splits them (inline in the metabox, shared on the main
+        // device, or the reverse) isn't read.
+        if in_box != (self.compat & COMPAT_SHARED_EA_IN_METABOX != 0) {
+            return Err(FoldError::Unsupported(
+                "erofs: xattrs split between the metabox and the main device not supported",
+            ));
+        }
+        let areas = self.xattr_areas;
+        let found = find_external_data(&mut MetaView { fs: self, in_box }, &areas, &inline)?;
         if let Some(inode) = self.inodes.get_mut(&node) {
             inode.external = Some(found.clone());
         }
         Ok(found)
+    }
+
+    /// Find the metabox inode named in the superblock's first extension slot. It
+    /// must be a regular file outside the metabox itself (a nid with the metabox
+    /// bit set would make every read of it ask for itself).
+    fn open_metabox(&mut self, extslots: u8) -> Result<()> {
+        if extslots == 0 {
+            return Err(FoldError::Corrupt(
+                "erofs: metabox volume without its superblock slot",
+            ));
+        }
+        let mut raw = [0u8; 8];
+        self.src.read_at(SUPER_OFFSET + SB_METABOX_NID, &mut raw)?;
+        let nid = u64::from_le_bytes(raw);
+        if nid & NID_METABOX_BIT != 0 {
+            return Err(FoldError::Corrupt(
+                "erofs: metabox inode inside the metabox",
+            ));
+        }
+        self.parse_inode(nid)?;
+        let inode = self.inode(nid)?;
+        if inode.kind != FileKind::Regular {
+            return Err(FoldError::Corrupt("erofs: metabox inode is not a file"));
+        }
+        self.metabox = Some((nid, inode.size));
+        Ok(())
     }
 
     /// How many extra devices the volume's device table lists (0 for an ordinary
@@ -1176,10 +1302,6 @@ fn refuse_unsupported_features(incompat: u32) -> Result<()> {
         return Err(FoldError::Unsupported(
             "erofs: unknown incompatible feature",
         ));
-    }
-    // Metabox needs the 48-bit layout, so check it first to name the cause.
-    if incompat & INCOMPAT_METABOX != 0 {
-        return Err(FoldError::Unsupported("erofs: metabox not supported"));
     }
     Ok(())
 }

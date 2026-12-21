@@ -76,19 +76,21 @@ fn compression_configs_follow_extension_slots() {
     }
 }
 
-/// A full-index pcluster carrying Linux 7.2's hole bit is refused, not
-/// decoded as if it held data.
+/// A full-index pcluster carrying Linux 7.2's hole bit reads as zeros over its
+/// logical range and as the file's own bytes after it. SPEC-CONSISTENT, NOT
+/// TOOL-VERIFIED: The image is real mkfs output with the bit set by hand (see
+/// `fixtures/regenerate-chunks.sh`), and fsck.erofs does not know the bit.
 #[cfg(feature = "lz4")]
 #[test]
-fn hole_pclusters_are_refused() {
+fn a_hole_pcluster_reads_as_zeros() {
     let img = fixture!("hole_full.erofs");
-    match read(img, "f0.txt") {
-        Err(FoldError::Unsupported(why)) => assert_eq!(why, "erofs: hole pcluster not supported"),
-        other => panic!(
-            "expected the hole refusal, got {:?}",
-            other.map(|v| v.len())
-        ),
-    }
-    // The other files have no hole and still read.
+    let got = read(img, "f0.txt").unwrap();
+    let want = payload(0, 20000);
+    let n = got.iter().take_while(|&&b| b == 0).count();
+    // The first pcluster of this image covers the whole file.
+    assert_eq!(n, got.len(), "hole of {n} bytes");
+    assert_eq!(got[..n], vec![0u8; n][..]);
+    assert_eq!(got[n..], want[n..]);
+    // The other files have no hole and read as before.
     assert!(read(img, "f1.txt").unwrap() == payload(1, 9000));
 }

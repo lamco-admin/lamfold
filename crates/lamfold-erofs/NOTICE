@@ -49,6 +49,12 @@ erofs-utils (https://git.kernel.org/pub/scm/linux/kernel/git/xiang/erofs-utils.g
             z_erofs_fill_inode_lazy in lib/zmap.c and, for what each record means,
             z_erofs_write_extents and z_erofs_write_mapheader in lib/compress.c,
             all at the dev commit 0538bc0, MIT option, written afresh in Rust.
+            The metabox (the nid bit, the inode location inside the metabox,
+            the metabox read as a file, the rules on the metabox nid) follows
+            erofs_iloc and erofs_inode_in_metabox in include/erofs/internal.h,
+            erofs_bread in lib/data.c and erofs_read_superblock in lib/super.c,
+            same commit and license option. Linux 7.2's Z_EROFS_LI_HOLE is from the
+            kernel's erofs_fs.h (SPDX MIT); only that header's comment was used.
             Copyright (C) 2017-2021 HUAWEI, Inc. and Alibaba Cloud; MIT.
 
 composefs (https://github.com/containers/composefs), libcomposefs 1.0.8

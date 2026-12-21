@@ -16,7 +16,8 @@
 //! compact indexes, big pclusters; LZ4, LZMA, DEFLATE and zstd behind their
 //! features), including ztailpacking, fragments with the packed inode,
 //! interlaced plain pclusters and deduplicated pclusters, extra devices, and
-//! the 48-bit layout with its encoded-extents index. What it refuses is
+//! the 48-bit layout with its encoded-extents index, the metabox, and hole
+//! pclusters. What it refuses is
 //! listed in the README; each refusal is a typed error, never a misread.
 //!
 //! ## How a compressed read works

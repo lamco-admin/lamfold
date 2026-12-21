@@ -8,6 +8,26 @@ All notable changes to lamfold-erofs are documented here. The format is based on
 
 ### Added
 
+- **The metabox.** Volumes made with `mkfs.erofs -m` (METABOX with 48BIT) were
+  refused at open. A nid with bit 63 set now names an inode kept in the metabox, the
+  regular file the superblock's first extension slot names; its header, xattrs,
+  chunk table, compression index and inline tail are read from that file at byte
+  `(nid & mask) * 32`, and its data blocks stay on the main device. The box is
+  read as any file is, so a compressed one goes through the pcluster decoder and
+  cache, and the root nid may be in it. The nid is refused if it is in the box, is
+  not a regular file or the slot is missing; so is a packed nid in the box. Verified
+  against 37 images from mkfs.erofs 1.9.4 and the `dev` branch (lz4, lz4hc, lzma,
+  zstd and deflate boxes of 4 KiB to 8 KiB pclusters, ztailpacking, fragments,
+  dedupe, chunks on a blob device, block sizes 8 and 64 KiB), all identical to the
+  source tree. `fsck.erofs` of 1.9.4 is wrong on these (6 of 41 agree with the
+  tree); that of `dev` agrees except on ztailpacking, so the tree was the oracle.
+  Hand-built images (labeled) cover an inline tail and a chunk table in the box.
+  Xattrs split between the box and the main device are `Unsupported` per file.
+- **Hole pclusters in the legacy index** (`Z_EROFS_LI_HOLE`, bit 14 of a HEAD
+  entry, Linux 7.2) read as zeros over the pcluster's range instead of failing.
+  SPEC-CONSISTENT, NOT TOOL-VERIFIED: No released erofs-utils writes them and the
+  header says only that the pcluster "can also be regarded as a HOLE", so the tests
+  use hand-built images and a real image with the bit set by hand.
 - **The 48-bit layout and encoded extents.** Volumes made with `mkfs.erofs -E 48bit`
   (and `-E dot-omitted`, which needs it) were refused at open. They read now:
   Block addresses have a high half (inodes, 8-byte chunk indexes with the 48-bit
