@@ -41,9 +41,12 @@ pub enum Codec {
     Lzo,
 }
 
-/// Decompress `input` into a fresh buffer. `expected_len` is the decompressed
-/// size the filesystem recorded for this block; it bounds the output (and is
-/// required by the size-less block codecs, lz4/lzo). The declared size is capped
+/// Decompress `input` into a fresh buffer. `expected_len` is the most the block
+/// may decompress to, from the filesystem's metadata (and is required by the
+/// size-less block codecs, lz4/lzo). For every codec, data longer than that is
+/// an error, never a prefix, and shorter data comes back at its own length: A
+/// frontend that recorded the exact size compares it with the result's. The size
+/// is capped
 /// via [`checked_block_len`] *before* any allocation — the decompression-bomb
 /// guard. An xz stream may declare a dictionary of up to
 /// [`DEFAULT_MAX_LZMA_DICT_BYTES`]; use [`decode_with_dict_limit`] to change
@@ -94,9 +97,6 @@ pub fn decode_with_dict_limit(
 /// [`FoldError::Decompress`]. An xz stream may declare a dictionary of up to
 /// [`DEFAULT_MAX_LZMA_DICT_BYTES`]; [`decode_into_with_dict_limit`] changes that.
 ///
-/// Where [`decode`] stops quietly at `expected_len` for xz, this returns the
-/// too-small error when the stream holds more, because the caller can't be told
-/// otherwise that the block was cut off. (zstd gives the same error in both.)
 pub fn decode_into(codec: Codec, input: &[u8], out: &mut [u8]) -> Result<usize> {
     decode_into_with_dict_limit(codec, input, out, DEFAULT_MAX_LZMA_DICT_BYTES)
 }

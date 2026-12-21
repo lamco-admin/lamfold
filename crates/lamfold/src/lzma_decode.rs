@@ -162,24 +162,17 @@ fn fill_exact(
     Ok(filled)
 }
 
-/// One xz block of a filesystem: a stream whose output size the filesystem
-/// recorded. Stops silently at `expected_len`, and returns a short vector when
-/// the stream is short.
+/// One xz block of a filesystem: A stream of at most `expected_len` bytes. A
+/// shorter one comes back at its own length, and a longer or cut one is an
+/// error.
 pub(crate) fn xz_block(
     input: &[u8],
     expected_len: usize,
     max_dict_bytes: usize,
 ) -> Result<Vec<u8>> {
     let _ = checked_block_len(expected_len as u64)?;
-    let mem_limit_kib = xz_mem_limit_kib(max_dict_bytes);
     let mut out = alloc::vec![0u8; expected_len];
-    let filled = fill_exact(
-        Decoder::Xz(Box::new(XzStream::new_mem_limit(false, mem_limit_kib))),
-        mem_limit_kib,
-        input,
-        &mut out,
-        || FoldError::Decompress("xz read failed"),
-    )?;
+    let filled = xz_block_into(input, &mut out, max_dict_bytes)?;
     out.truncate(filled);
     Ok(out)
 }
@@ -211,9 +204,8 @@ pub(crate) fn lzma_raw_block(
     Ok(out)
 }
 
-/// [`xz_block`] into the caller's buffer. Unlike `xz_block` it doesn't stop
-/// quietly when the stream has more: One more byte of output, found by
-/// decoding on into a one-byte probe, is [`output_too_small`].
+/// [`xz_block`] into the caller's buffer. One byte of output more than `out`
+/// holds, found by decoding on into a one-byte probe, is [`output_too_small`].
 pub(crate) fn xz_block_into(input: &[u8], out: &mut [u8], max_dict_bytes: usize) -> Result<usize> {
     let mem_limit_kib = xz_mem_limit_kib(max_dict_bytes);
     let mut dec = Decoder::Xz(Box::new(XzStream::new_mem_limit(false, mem_limit_kib)));

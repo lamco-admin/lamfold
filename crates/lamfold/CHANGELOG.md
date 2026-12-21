@@ -35,6 +35,11 @@ crate keeps its own changelog.
 
 ### Fixed
 
+- `decode` of xz refuses a stream that holds more than `expected_len`
+  (`FoldError::FileTooLarge`) and one that's cut off, where it returned the
+  first `expected_len` bytes, or what a cut stream had given, as success. Every
+  codec now treats `expected_len` alike: Longer data is an error, and shorter
+  data comes back at its own length.
 - `read_path` returns `FoldError::Corrupt` for a file that ends before the size
   its metadata records, where it returned the shorter data as success. None of
   the frontends ends a whole file early on purpose, so a caller got a cut-off
