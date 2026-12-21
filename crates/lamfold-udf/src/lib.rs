@@ -15,7 +15,7 @@
 //! Refused as unsupported: Sparable partitions (which CD-RW and DVD-RW use),
 //! virtual (VAT) partitions, metadata partitions (UDF 2.50 and later), more
 //! than one partition, and extended_ad. Not read: Extended attributes, named
-//! streams, permissions, owners, times, and the reserve volume descriptor
+//! streams, owners, times, and the reserve volume descriptor
 //! sequence.
 //!
 //! Derived only from the free ECMA-167 and OSTA UDF specifications (see

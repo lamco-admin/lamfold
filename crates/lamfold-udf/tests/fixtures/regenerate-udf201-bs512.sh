@@ -9,6 +9,8 @@
 #   /links/rel        -> ../readme.txt
 #   /links/abs        -> /sub/inner.txt
 #   /links/dir        -> ../sub
+#   /modes/...        files and directories with 0444, 4755, 2775 and 1777
+#                     (the last three carry setuid, setgid and sticky)
 #   /frag/a, /frag/b  60 blocks each, appended in turn so that both fragment
 #                     past what a File Entry holds; byte i = (i / 512 + i) & 0xff
 #                     in a, and its complement in b
@@ -36,10 +38,19 @@ sudo python3 -I - "$MNT" <<'PY'
 import os, sys
 
 os.chdir(sys.argv[1])
-for d in ("sub", "links", "frag"):
+for d in ("sub", "links", "frag", "modes"):
     os.mkdir(d)
 open("readme.txt", "w").write("udf 512 root file\n")
+os.chmod("readme.txt", 0o640)
+os.chmod("sub", 0o750)
+for name, mode in (("plain", 0o444), ("setuid", 0o4755)):
+    open("modes/" + name, "w").write("x")
+    os.chmod("modes/" + name, mode)
+for name, mode in (("setgid", 0o2775), ("sticky", 0o1777)):
+    os.mkdir("modes/" + name)
+    os.chmod("modes/" + name, mode)
 open("sub/inner.txt", "w").write("udf 512 nested file\n")
+os.chmod("sub/inner.txt", 0o600)
 os.symlink("../readme.txt", "links/rel")
 os.symlink("/sub/inner.txt", "links/abs")
 os.symlink("../sub", "links/dir")

@@ -8,6 +8,9 @@ All notable changes to lamfold-udf are documented here. The format is based on
 
 ### Added
 
+- `Metadata::mode` carries the File Entry's permissions as POSIX bits: owner,
+  group and other read, write and execute, plus setuid, setgid and sticky, with
+  no file type bits. It was always 0. Owners and times are still not exposed.
 - Symbolic links. Their targets are read, so paths resolve through them, and
   `metadata` reports the target's length. Every link used to fail resolution
   as corrupt.

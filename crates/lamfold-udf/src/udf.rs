@@ -72,12 +72,15 @@ struct Node {
     lbn: u32,
     kind: FileKind,
     size: u64,
+    /// POSIX permission, setuid, setgid and sticky bits, without the type.
+    mode: u32,
 }
 
 struct FileEntry {
     block: Vec<u8>,
     kind: FileKind,
     size: u64,
+    mode: u32,
     /// Where the allocation descriptors, or the inline data, are in `block`.
     ads: core::ops::Range<usize>,
     ad_type: u16,
@@ -184,11 +187,13 @@ impl<S: BlockSource> Udf<S> {
                 lbn,
                 kind: fe.kind,
                 size: fe.size,
+                mode: fe.mode,
             },
             Err(FoldError::Corrupt(_) | FoldError::Unsupported(_)) => Node {
                 lbn,
                 kind: FileKind::Other,
                 size: 0,
+                mode: 0,
             },
             Err(e) => return Err(e),
         };
@@ -232,6 +237,7 @@ impl<S: BlockSource> Udf<S> {
         let file_type = *buf.get(27).ok_or(FoldError::Corrupt("udf: short ICBTag"))?;
         let ad_type = le_u16(&buf, 34)? & 0x7;
         let size = le_u64(&buf, 56)?;
+        let mode = posix_mode(le_u32(&buf, 44)?, le_u16(&buf, 34)?);
         let l_ea = le_u32(&buf, l_ea_at)? as usize;
         let l_ad = le_u32(&buf, l_ad_at)? as usize;
         let ad_off = ea_start
@@ -254,6 +260,7 @@ impl<S: BlockSource> Udf<S> {
             block: buf,
             kind,
             size,
+            mode,
             ads: ad_off..ad_end,
             ad_type,
         })
@@ -492,6 +499,7 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
             lbn: root_icb_lb,
             kind: root.kind,
             size: root.size,
+            mode: root.mode,
         })?; // node 0
         Ok(me)
     }
@@ -544,7 +552,7 @@ impl<S: BlockSource> FoldFrontend<S> for Udf<S> {
         Ok(Metadata {
             kind: inode.kind,
             size,
-            mode: 0,
+            mode: inode.mode,
         })
     }
 
@@ -623,6 +631,19 @@ impl<S: BlockSource> Udf<S> {
             }
         }
     }
+}
+
+/// The POSIX mode of a File Entry. Its permissions field (ECMA-167 4/14.9.5)
+/// has the other, group and owner classes at bit 0, 5 and 10, each with
+/// execute, write and read in bits 0 to 2, the order the mode bits use. The
+/// setuid, setgid and sticky bits are in the ICB tag's flags (4/14.6.8).
+fn posix_mode(permissions: u32, icb_flags: u16) -> u32 {
+    let class = |shift: u32| (permissions >> shift) & 0o7;
+    let special = [(1 << 6, 0o4000), (1 << 7, 0o2000), (1 << 8, 0o1000)]
+        .iter()
+        .filter(|&&(flag, _)| icb_flags & flag != 0)
+        .fold(0, |bits, &(_, mode)| bits | mode);
+    (class(10) << 6 | class(5) << 3 | class(0) | special) & 0o7777
 }
 
 /// Join a symlink's path components (ECMA-167 4/14.16.1) into a `/`-separated

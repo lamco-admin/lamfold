@@ -25,9 +25,9 @@ UDF Bridge optical media.
 | Main volume descriptor sequence, File Set, root ICB; descriptor tags verified | Read |
 | File Entries and Extended File Entries (UDF 2.00 and later) | Read |
 | Inline, short_ad and long_ad data, with allocation-extent continuation; sparse files | Read |
-| Names (Latin-1 and UTF-16) and symbolic links; lookup is case-sensitive | Read |
+| Names (Latin-1 and UTF-16), symbolic links, and permission bits as `Metadata::mode`; lookup is case-sensitive | Read |
 | Sparable (CD-RW, DVD-RW), virtual (VAT, write-once) and metadata (UDF 2.50 and later) partitions; more than one partition; extended_ad | Refused as `Unsupported` |
-| Extended attributes, named streams, permissions, owners, times, volume label; the reserve descriptor sequence; multisession | Not read |
+| Extended attributes, named streams, owners, times, volume label; the reserve descriptor sequence; multisession | Not read |
 
 Checked against `mkudffs` images (UDF 1.02 to 2.01, every block size) populated
 by the kernel through a loop mount, and against `genisoimage -udf` images.
