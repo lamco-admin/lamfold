@@ -183,6 +183,14 @@ fn gzip(input: &[u8], max_out: usize) -> Result<(Vec<u8>, usize)> {
         }
     }
     if flg & FHCRC != 0 {
+        // The low half of the CRC-32 of every header byte before it.
+        let (Some(covered), Some(&[low, high])) = (input.get(..pos), input.get(pos..pos + 2))
+        else {
+            return Err(FoldError::Corrupt("gzip_header"));
+        };
+        if u16::from_le_bytes([low, high]) != crc32(covered) as u16 {
+            return Err(FoldError::Corrupt("gzip_header_crc"));
+        }
         pos += 2;
     }
     let body = input.get(pos..).ok_or(FoldError::Corrupt("gzip_header"))?;

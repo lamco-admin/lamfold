@@ -35,6 +35,8 @@ crate keeps its own changelog.
 
 ### Fixed
 
+- A gzip header that carries a CRC16 (FHCRC) is checked against it, and a
+  mismatch is `FoldError::Corrupt`. The two bytes were skipped.
 - An LZ4 legacy stream cut inside a block is `FoldError::Corrupt`, where the
   blocks before the cut were returned as the whole stream. As a result, data
   after a stream whose first four bytes read as a possible block size (up to
