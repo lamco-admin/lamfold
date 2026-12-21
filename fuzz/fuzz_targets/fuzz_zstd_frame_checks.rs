@@ -7,7 +7,7 @@
 //!
 //! The first frame of the input goes to `decode_into` (and `decode`,
 //! `decode_stream`), and to C zstd with the same 1 MiB cap. Where C zstd accepts,
-//! lamfold must accept with the same bytes, except for the two documented
+//! lamfold must accept with the same bytes, except for the three documented
 //! refusals below. Where C zstd refuses, lamfold must refuse, except for the one
 //! documented class below. Anything else is a finding: it means a check above
 //! the decoder is missing, or one refuses a frame the format allows.
@@ -19,6 +19,10 @@
 //!     command line refuses it), and the legacy formats
 //!     v0.2 to v0.7 (magic 0xFD2FB522 to 0xFD2FB527), which C zstd builds with
 //!     legacy support still read and ruzstd and zrip don't.
+//!   * lamfold refuses a declared content size of 2^64-1. C zstd uses that
+//!     value for "no size declared" (ZSTD_CONTENTSIZE_UNKNOWN), so it can't
+//!     tell the two apart and decodes the frame. RFC 8878 makes the field the
+//!     decoded size, which such a frame doesn't have.
 //!   * lamfold accepts what C zstd refuses only when C's reason is corrupt data
 //!     ("Data corruption detected") inside a compressed block: a Huffman or FSE
 //!     table or bitstream that ruzstd decodes and C's stricter end-of-stream and
@@ -136,9 +140,12 @@ fuzz_target!(|data: &[u8]| {
             let window_over = frame_shape(data).is_some_and(|(_, w, _)| w > 1 << 27);
             let legacy = matches!(e, FoldError::Corrupt("zstd_magic"))
                 && matches!(data.first_chunk::<4>(), Some(&[m @ 0x22..=0x27, 0xb5, 0x2f, 0xfd]) if m != 0x28);
+            let all_ones_size = matches!(e, FoldError::FileTooLarge { .. })
+                && frame_shape(data).is_some_and(|(_, _, size)| size == Some(u64::MAX));
             let allowed = matches!(e, FoldError::Decompress("zstd_window_too_large"))
                 && window_over
-                || legacy;
+                || legacy
+                || all_ones_size;
             assert!(allowed, "lamfold refuses ({e}) a frame C zstd accepts");
         }
         (Err(_), Err(_)) => {}
