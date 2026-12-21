@@ -14,6 +14,7 @@ use lamfold::{FileKind, NoVerifier, SubstrateCtx};
 use lamfold::{FoldFrontend, SliceSource};
 use lamfold_squash::SquashFs;
 
+#[cfg(feature = "gzip")]
 const IMG: &[u8] = include_bytes!("fixtures/gzip.sqfs");
 
 #[cfg(feature = "gzip")]

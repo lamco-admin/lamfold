@@ -18,14 +18,16 @@ mod counting_source;
 #[path = "support/image_builder.rs"]
 mod image_builder;
 
+#[cfg(feature = "lz4")]
+use image_builder::lz4_literals;
 use image_builder::{
-    dump, lz4_literals, put, Builder, SparseSource, FLAT_PLAIN, INCOMPAT_48BIT, INCOMPAT_CHUNKED,
-    S_IFREG,
+    dump, put, Builder, SparseSource, FLAT_PLAIN, INCOMPAT_48BIT, INCOMPAT_CHUNKED, S_IFREG,
 };
 use lamfold::{read_path, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 use sha2::{Digest, Sha256};
 
+#[cfg(any(feature = "lz4", feature = "lzma", feature = "zstd"))]
 const FRAGMENTS: &str = include_str!("fixtures/fragments.sha256");
 const DEVICES: &str = include_str!("fixtures/devices.sha256");
 
@@ -62,6 +64,7 @@ fn check_every_file(img: &'static [u8], manifest: &str, blob: Option<&'static [u
     });
 }
 
+#[cfg(any(feature = "lz4", feature = "zstd"))]
 fn incompat(img: &[u8]) -> u32 {
     u32::from_le_bytes(img[1024 + 80..1024 + 84].try_into().unwrap())
 }

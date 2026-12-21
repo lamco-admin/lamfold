@@ -18,6 +18,10 @@ pub struct Zisofs {
     /// The file's real (decompressed) length.
     pub uncompressed_size: u32,
     /// log2 of the compression block size (e.g. 15 ⇒ 32 KiB blocks).
+    #[cfg_attr(
+        not(feature = "zisofs"),
+        expect(dead_code, reason = "only the zisofs reader uses the block size")
+    )]
     pub block_size_log2: u8,
 }
 
