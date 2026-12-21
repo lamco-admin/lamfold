@@ -21,26 +21,60 @@ use crate::source::BlockSource;
 /// Maximum symlinks followed while resolving one path (loop/`ELOOP` guard).
 pub const MAX_SYMLINKS: u32 = 16;
 
-/// Resolve an absolute-or-relative `path` to a node, following symlinks. Leading
-/// `/`, empty components, and `.` are ignored; `..` is rejected (a read-only
-/// boot reader has no use for parent traversal and it invites escapes).
+/// Most directories a path can be below the root: What `..` can walk back up.
+const MAX_PATH_DEPTH: usize = 1024;
+
+/// Most components one resolution processes, symlink targets included. A
+/// target's length comes from the image, so the link count alone doesn't bound
+/// the work or the memory.
+const MAX_PATH_COMPONENTS: usize = 4096;
+
+/// Resolve an absolute-or-relative `path` to a node, following symlinks, with
+/// the volume root as both the starting directory and the limit of the walk.
+///
+/// Components resolve left to right as Linux does (`path_resolution(7)`):
+///
+/// * Empty components and `.` are ignored, including a trailing `/`.
+/// * `..` is the parent of the directory reached so far, and stays at the root
+///   there, as under `openat2` with `RESOLVE_IN_ROOT`. The parent is the one
+///   the walk came through: An on-disk `..` entry is never looked up.
+/// * A relative symlink target resolves from the directory containing the link,
+///   an absolute one from the root. `..` after a link is therefore the parent of
+///   the link's target, not of the link.
+///
+/// # Errors
+///
+/// [`FoldError::NotFound`] for a missing component, [`FoldError::NotDirectory`]
+/// for `..` after something that isn't a directory, and
+/// [`FoldError::InvalidPath`] for more than [`MAX_SYMLINKS`] links, more than
+/// 4096 components (link targets included), more than 1024 levels below the
+/// root, or a target that isn't UTF-8.
 pub fn resolve<S, F>(fs: &mut F, cx: &mut SubstrateCtx<'_>, path: &str) -> Result<NodeId>
 where
     S: BlockSource,
     F: FoldFrontend<S>,
 {
     let mut node = fs.root();
+    let mut is_dir = true;
+    // The directories above `node`. `..` comes from here, never from the image.
+    let mut parents: Vec<NodeId> = Vec::new();
     let mut pending: Vec<String> = Vec::new();
-    push_components(path, &mut pending);
+    let mut budget = MAX_PATH_COMPONENTS;
+    push_components(path, &mut pending, &mut budget)?;
     let mut links = 0u32;
 
     while let Some(comp) = pending.pop() {
         if comp == ".." {
-            return Err(FoldError::InvalidPath("'..' not supported"));
+            if !is_dir {
+                return Err(FoldError::NotDirectory);
+            }
+            node = parents.pop().unwrap_or_else(|| fs.root());
+            continue;
         }
         let child = fs.lookup(node, &comp, cx)?.ok_or(FoldError::NotFound)?;
+        let kind = fs.metadata(child, cx)?.kind;
 
-        if fs.metadata(child, cx)?.kind == FileKind::Symlink {
+        if kind == FileKind::Symlink {
             links += 1;
             if links > MAX_SYMLINKS {
                 return Err(FoldError::InvalidPath("too many symlinks"));
@@ -55,10 +89,17 @@ where
             // of the original path stays queued after the target's components.
             if target.starts_with('/') {
                 node = fs.root();
+                is_dir = true;
+                parents.clear();
             }
-            push_components(target, &mut pending);
+            push_components(target, &mut pending, &mut budget)?;
         } else {
+            if parents.len() >= MAX_PATH_DEPTH {
+                return Err(FoldError::InvalidPath("path too deep"));
+            }
+            parents.push(node);
             node = child;
+            is_dir = kind == FileKind::Directory;
         }
     }
     Ok(node)
@@ -146,10 +187,15 @@ where
 
 /// Push `path`'s components onto `stack` reversed, so `stack.pop()` yields them
 /// left-to-right (and a symlink's target is processed before the queued rest).
-fn push_components(path: &str, stack: &mut Vec<String>) {
+/// Each one is taken from `budget`.
+fn push_components(path: &str, stack: &mut Vec<String>, budget: &mut usize) -> Result<()> {
     for c in path.split('/').filter(|c| !c.is_empty() && *c != ".").rev() {
+        *budget = budget
+            .checked_sub(1)
+            .ok_or(FoldError::InvalidPath("path too long"))?;
         stack.push(c.to_string());
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -291,16 +337,12 @@ mod tests {
     }
 
     #[test]
-    fn rejects_loops_dotdot_and_missing() {
+    fn rejects_loops_and_missing() {
         let nov = crate::NoVerifier;
         let mut cx = SubstrateCtx { verifier: &nov };
         let mut fs = MockFs::build();
         assert!(matches!(
             read_path(&mut fs, &mut cx, "/loop"),
-            Err(FoldError::InvalidPath(_))
-        ));
-        assert!(matches!(
-            resolve(&mut fs, &mut cx, "/a/../a"),
             Err(FoldError::InvalidPath(_))
         ));
         assert!(matches!(
@@ -318,5 +360,164 @@ mod tests {
             .map(|e| e.name)
             .collect();
         assert_eq!(names, vec!["file".to_string()]);
+    }
+
+    impl MockFs {
+        fn add(&mut self, dir: NodeId, name: &str, kind: FileKind, data: &str) -> NodeId {
+            let id = self.nodes.len() as NodeId;
+            self.nodes.push(MockNode {
+                kind,
+                data: data.as_bytes().to_vec(),
+                children: BTreeMap::new(),
+            });
+            self.nodes[dir as usize].children.insert(name.into(), id);
+            id
+        }
+
+        /// `/top`, `/d/f`, `/d/e/g`, and links that reach them through `..`.
+        fn parents() -> Self {
+            use FileKind::{Directory, Regular, Symlink};
+            let mut fs = MockFs::build();
+            fs.nodes.truncate(1);
+            fs.nodes[0].children.clear();
+            fs.add(0, "top", Regular, "top");
+            fs.add(0, "f", Regular, "root f");
+            let d = fs.add(0, "d", Directory, "");
+            fs.add(d, "f", Regular, "in d");
+            let e = fs.add(d, "e", Directory, "");
+            fs.add(e, "g", Regular, "in e");
+            fs.add(e, "same", Symlink, "../e/g");
+            fs.add(e, "up1", Symlink, "../f");
+            fs.add(e, "up2", Symlink, "../../top");
+            fs.add(e, "past", Symlink, "../../../../../top");
+            fs.add(e, "abs", Symlink, "/d/../top");
+            fs.add(e, "absup", Symlink, "/../d/f");
+            fs.add(0, "to_e", Symlink, "d/e");
+            fs.add(0, "to_top", Symlink, "top");
+            fs.add(d, "chain", Symlink, "e/../e/up1");
+            fs.add(d, "spin", Symlink, "../d/spin");
+            fs
+        }
+    }
+
+    fn read(fs: &mut MockFs, path: &str) -> Result<Vec<u8>> {
+        let nov = crate::NoVerifier;
+        let mut cx = SubstrateCtx { verifier: &nov };
+        read_path(fs, &mut cx, path)
+    }
+
+    fn assert_reads(cases: &[(&str, &str)]) {
+        let mut fs = MockFs::parents();
+        for &(path, want) in cases {
+            assert_eq!(read(&mut fs, path).unwrap(), want.as_bytes(), "{path}");
+        }
+    }
+
+    #[test]
+    fn dotdot_in_a_path_is_the_parent() {
+        assert_reads(&[
+            ("/d/../top", "top"),
+            ("/d/e/../f", "in d"),
+            ("d/e/../../top", "top"),
+        ]);
+    }
+
+    #[test]
+    fn dotdot_stays_at_the_root() {
+        assert_reads(&[("..//../top", "top"), ("/d/../../../top", "top")]);
+    }
+
+    #[test]
+    fn relative_link_targets_resolve_from_the_links_directory() {
+        assert_reads(&[
+            ("/d/e/same", "in e"),
+            ("/d/e/up1", "in d"),
+            ("/d/e/up2", "top"),
+            ("/d/e/past", "top"),
+            ("/to_e/up1", "in d"),
+            ("/d/chain", "in d"),
+        ]);
+    }
+
+    #[test]
+    fn absolute_link_targets_restart_at_the_root() {
+        assert_reads(&[("/d/e/abs", "top"), ("/d/e/absup", "in d")]);
+    }
+
+    #[test]
+    fn dotdot_after_a_link_is_the_parent_of_its_target() {
+        // `/to_e/..` is `/d`; taken lexically it would be `/`.
+        assert_reads(&[("/to_e/../f", "in d"), ("/to_e/../../f", "root f")]);
+    }
+
+    #[test]
+    fn empty_and_dot_components_around_dotdot() {
+        assert_reads(&[(".//d///.././d/./e/..//f", "in d"), ("/d/e/../f/", "in d")]);
+    }
+
+    #[test]
+    fn dotdot_after_a_non_directory_is_refused() {
+        let mut fs = MockFs::parents();
+        for path in ["/top/..", "/d/f/../f", "/to_top/..", "/d/f/./.."] {
+            assert!(
+                matches!(read(&mut fs, path), Err(FoldError::NotDirectory)),
+                "{path}"
+            );
+        }
+        assert!(matches!(
+            read(&mut fs, "/missing/../top"),
+            Err(FoldError::NotFound)
+        ));
+    }
+
+    #[test]
+    fn a_loop_through_dotdot_hits_the_link_limit() {
+        let mut fs = MockFs::parents();
+        assert!(matches!(
+            read(&mut fs, "/d/spin"),
+            Err(FoldError::InvalidPath("too many symlinks"))
+        ));
+    }
+
+    #[test]
+    fn link_targets_cannot_expand_a_path_without_bound() {
+        let mut fs = MockFs::parents();
+        fs.add(0, "long", FileKind::Symlink, &"d/../".repeat(3000));
+        // Each of these is within the budget alone; following one twice isn't.
+        fs.add(0, "half", FileKind::Symlink, &"d/../".repeat(1500));
+        for path in ["/long/top", "/half/half/top"] {
+            assert!(
+                matches!(
+                    read(&mut fs, path),
+                    Err(FoldError::InvalidPath("path too long"))
+                ),
+                "{path}"
+            );
+        }
+        assert_eq!(read(&mut fs, "/half/top").unwrap(), b"top");
+    }
+
+    #[test]
+    fn depth_below_the_root_is_bounded() {
+        let mut fs = MockFs::parents();
+        // A directory that contains itself, as a hostile image can.
+        fs.nodes[0].children.insert("self".into(), 0);
+        let deep = |n| "self/".repeat(n) + "top";
+        assert_eq!(read(&mut fs, &deep(MAX_PATH_DEPTH - 1)).unwrap(), b"top");
+        assert!(matches!(
+            read(&mut fs, &deep(MAX_PATH_DEPTH)),
+            Err(FoldError::InvalidPath("path too deep"))
+        ));
+    }
+
+    #[test]
+    fn on_disk_dotdot_entries_are_ignored() {
+        let mut fs = MockFs::parents();
+        let top = fs.nodes[0].children["top"];
+        let d = fs.nodes[0].children["d"];
+        fs.nodes[d as usize].children.insert("..".into(), top);
+        fs.nodes[0].children.insert("..".into(), d);
+        assert_eq!(read(&mut fs, "/d/../f").unwrap(), b"root f");
+        assert_eq!(read(&mut fs, "/../f").unwrap(), b"root f");
     }
 }

@@ -152,8 +152,21 @@ fn insert(nodes: &mut Vec<Node>, path: &str, kind: FileKind, mode: u32, data: Sp
         .filter(|c| !c.is_empty() && *c != ".")
         .collect();
     let mut cur = 0usize;
+    let mut parents: Vec<usize> = Vec::new();
     for (i, comp) in comps.iter().enumerate() {
         let last = i + 1 == comps.len();
+        // A name resolves as it does when the kernel unpacks it: `..` is the
+        // parent, never a child's name. After a non-directory there is none, and
+        // a name ending in `..` names a directory that already exists, so in
+        // both cases the record adds nothing.
+        if *comp == ".." {
+            if last || nodes[cur].kind != FileKind::Directory {
+                return;
+            }
+            cur = parents.pop().unwrap_or(0);
+            continue;
+        }
+        parents.push(cur);
         if let Some(&existing) = nodes[cur].children.get(*comp) {
             cur = existing as usize;
             // an explicit record can fill in a node first implied by a child

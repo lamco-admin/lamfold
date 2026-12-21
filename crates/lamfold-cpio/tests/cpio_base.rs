@@ -6,7 +6,9 @@
 //!   big.dat       byte[i] = i % 256     (300000 B)
 //!   link.txt   → readme.txt             (symlink)
 
-use lamfold::{FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold::{
+    read_dir_path, read_path, FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx,
+};
 use lamfold_cpio::Cpio;
 
 const ARCHIVE: &[u8] = include_bytes!("fixtures/initramfs.newc");
@@ -80,4 +82,73 @@ fn builds_tree_reads_files_and_symlink() {
 
     assert_eq!(fs.read_at(big, 300_000, &mut bbuf, &mut cx).unwrap(), 0);
     assert!(fs.lookup(root, "nope", &mut cx).unwrap().is_none());
+}
+
+/// A newc archive of regular files, each holding its own name.
+fn newc(names: &[&str]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (ino, name) in names.iter().chain(&["TRAILER!!!"]).enumerate() {
+        let data: &[u8] = if *name == "TRAILER!!!" {
+            b""
+        } else {
+            name.as_bytes()
+        };
+        let fields = [
+            ino + 1,
+            0o100_644,
+            0,
+            0,
+            1,
+            0,
+            data.len(),
+            0,
+            0,
+            0,
+            0,
+            name.len() + 1,
+            0,
+        ];
+        out.extend_from_slice(b"070701");
+        for field in fields {
+            out.extend_from_slice(format!("{field:08X}").as_bytes());
+        }
+        out.extend_from_slice(name.as_bytes());
+        out.push(0);
+        out.resize(out.len().next_multiple_of(4), 0);
+        out.extend_from_slice(data);
+        out.resize(out.len().next_multiple_of(4), 0);
+    }
+    out
+}
+
+#[test]
+fn dotdot_in_a_record_name_is_the_parent() {
+    let image = newc(&[
+        "d/e/f",
+        "d/e/../g",
+        "../../top",
+        "d/e/f/../under_a_file",
+        "d/e/..",
+    ]);
+    let nov = NoVerifier;
+    let mut cx = SubstrateCtx { verifier: &nov };
+    let mut fs = Cpio::open(SliceSource::new(&image), &mut cx).unwrap();
+    assert_eq!(
+        read_path(&mut fs, &mut cx, "/d/g").unwrap(),
+        b"d/e/../g".to_vec()
+    );
+    assert_eq!(
+        read_path(&mut fs, &mut cx, "/top").unwrap(),
+        b"../../top".to_vec()
+    );
+    let names = |fs: &mut Cpio<SliceSource<'_>>, cx: &mut SubstrateCtx<'_>, path| {
+        read_dir_path(fs, cx, path)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&mut fs, &mut cx, "/"), ["d", "top"]);
+    assert_eq!(names(&mut fs, &mut cx, "/d"), ["e", "g"]);
+    assert_eq!(names(&mut fs, &mut cx, "/d/e"), ["f"]);
 }

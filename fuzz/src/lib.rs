@@ -18,6 +18,8 @@ use lamfold::{FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 // fast enough for the fuzzer without hiding anything: depth is not limited, so
 // directory loops and deep chains are still walked until the node budget runs out.
 const MAX_NODES: usize = 512;
+// Paths with `..` resolve from the root, so only the first nodes get them.
+const MAX_DOTDOT_NODES: usize = 48;
 const MAX_READ_BYTES: usize = 64 * 1024;
 
 pub fn mount_and_walk<'a, F: FoldFrontend<SliceSource<'a>>>(image: &'a [u8]) {
@@ -49,6 +51,19 @@ pub fn mount_and_walk<'a, F: FoldFrontend<SliceSource<'a>>>(image: &'a [u8]) {
                 let _ = fs.lookup(node, &entry.name, &mut cx);
                 let child_path = format!("{}/{}", path.trim_end_matches('/'), entry.name);
                 queue.push_back((entry.node, child_path));
+            }
+        }
+
+        // `..` after a directory, a file or a link's target, at the root, and
+        // back down again.
+        if seen.len() <= MAX_DOTDOT_NODES {
+            for dotted in [
+                format!("{path}/.."),
+                format!("{path}/../../.."),
+                format!("{path}/../{}", path.trim_start_matches('/')),
+                format!("/..{path}/./..//"),
+            ] {
+                let _ = lamfold::metadata_path::<SliceSource<'a>, F>(&mut fs, &mut cx, &dotted);
             }
         }
 
