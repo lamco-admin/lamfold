@@ -34,7 +34,10 @@ const MAX_PATH_COMPONENTS: usize = 4096;
 ///
 /// Components resolve left to right as Linux does (`path_resolution(7)`):
 ///
-/// * Empty components and `.` are ignored, including a trailing `/`.
+/// * Empty components and `.` change nothing, but like every component they
+///   need a directory before them: `file/`, `file/.` and `file/..` are errors,
+///   also when the `/` or `.` ends a symlink target. A trailing `/` after a
+///   link to a directory follows the link.
 /// * `..` is the parent of the directory reached so far, and stays at the root
 ///   there, as under `openat2` with `RESOLVE_IN_ROOT`. The parent is the one
 ///   the walk came through: An on-disk `..` entry is never looked up.
@@ -45,7 +48,7 @@ const MAX_PATH_COMPONENTS: usize = 4096;
 /// # Errors
 ///
 /// [`FoldError::NotFound`] for a missing component, [`FoldError::NotDirectory`]
-/// for `..` after something that isn't a directory, and
+/// for anything after something that isn't a directory, and
 /// [`FoldError::InvalidPath`] for more than [`MAX_SYMLINKS`] links, more than
 /// 4096 components (link targets included), more than 1024 levels below the
 /// root, or a target that isn't UTF-8.
@@ -64,10 +67,14 @@ where
     let mut links = 0u32;
 
     while let Some(comp) = pending.pop() {
+        // Nothing, not even `.` or `..`, can follow a non-directory.
+        if !is_dir {
+            return Err(FoldError::NotDirectory);
+        }
+        if comp == "." {
+            continue;
+        }
         if comp == ".." {
-            if !is_dir {
-                return Err(FoldError::NotDirectory);
-            }
             node = parents.pop().unwrap_or_else(|| fs.root());
             continue;
         }
@@ -188,7 +195,14 @@ where
 /// Push `path`'s components onto `stack` reversed, so `stack.pop()` yields them
 /// left-to-right (and a symlink's target is processed before the queued rest).
 /// Each one is taken from `budget`.
+///
+/// A trailing `/` or `.` asks for a directory, in a path and in a link target
+/// alike, so it's kept as one `.` for the walk to check. That one isn't taken
+/// from `budget`: There's at most one per path or target.
 fn push_components(path: &str, stack: &mut Vec<String>, budget: &mut usize) -> Result<()> {
+    if !path.is_empty() && matches!(path.rsplit('/').next(), Some("" | ".")) {
+        stack.push(".".to_string());
+    }
     for c in path.split('/').filter(|c| !c.is_empty() && *c != ".").rev() {
         *budget = budget
             .checked_sub(1)
@@ -452,7 +466,7 @@ mod tests {
 
     #[test]
     fn empty_and_dot_components_around_dotdot() {
-        assert_reads(&[(".//d///.././d/./e/..//f", "in d"), ("/d/e/../f/", "in d")]);
+        assert_reads(&[(".//d///.././d/./e/..//f", "in d"), ("/d/e/../f", "in d")]);
     }
 
     #[test]
@@ -519,5 +533,62 @@ mod tests {
         fs.nodes[0].children.insert("..".into(), d);
         assert_eq!(read(&mut fs, "/d/../f").unwrap(), b"root f");
         assert_eq!(read(&mut fs, "/../f").unwrap(), b"root f");
+    }
+
+    /// Links whose targets end in `/` or `/.`, on top of [`MockFs::parents`].
+    fn slashed() -> MockFs {
+        use FileKind::Symlink;
+        let mut fs = MockFs::parents();
+        fs.add(0, "file_slash", Symlink, "top/");
+        fs.add(0, "file_dot", Symlink, "top/.");
+        fs.add(0, "onward", Symlink, "file_slash");
+        fs.add(0, "dir_slash", Symlink, "d/");
+        fs.add(0, "nowhere", Symlink, "gone");
+        fs
+    }
+
+    #[test]
+    fn a_trailing_slash_or_dot_needs_a_directory() {
+        let mut fs = slashed();
+        for path in [
+            "/top/",
+            "/top/.",
+            "/top//",
+            "/top/./",
+            "/d/f/",
+            "/to_top/",
+            "/to_top/.",
+            "/file_slash",
+            "/file_dot",
+            "/onward",
+            "/top/x",
+        ] {
+            assert!(
+                matches!(read(&mut fs, path), Err(FoldError::NotDirectory)),
+                "{path}"
+            );
+        }
+        for path in ["/gone/", "/nowhere/", "/nowhere/."] {
+            assert!(
+                matches!(read(&mut fs, path), Err(FoldError::NotFound)),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_trailing_slash_follows_a_link_to_a_directory() {
+        let nov = crate::NoVerifier;
+        let mut cx = SubstrateCtx { verifier: &nov };
+        let mut fs = slashed();
+        for path in ["/to_e/", "/to_e/.", "/to_e//"] {
+            let names = read_dir_path(&mut fs, &mut cx, path).unwrap();
+            assert!(names.iter().any(|e| e.name == "g"), "{path}");
+        }
+        for path in ["/", ".", "/dir_slash", "/dir_slash/"] {
+            let md = metadata_path(&mut fs, &mut cx, path).unwrap();
+            assert_eq!(md.kind, FileKind::Directory, "{path}");
+        }
+        assert_eq!(read(&mut fs, "/dir_slash/f").unwrap(), b"in d");
     }
 }

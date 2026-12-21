@@ -31,7 +31,7 @@ structure it reads. Spec: `the lamfold design spec`.
 | `BlockSource` / `SliceSource` — the byte source | ✅ done + tested |
 | `FoldFrontend` trait — the flock contract | ✅ defined |
 | `decode_into` and friends: decode into a caller's buffer, for every codec | ✅ additive, tested against the `Vec` API |
-| `resolve`, `read_path`, `read_dir_path`, `metadata_path`: access by path over any frontend, following symlinks and `..` as Linux does, never above the volume root | ✅ done + tested |
+| `resolve`, `read_path`, `read_dir_path`, `metadata_path`: access by path over any frontend, following symlinks, `..` and a trailing `/` as Linux does, never above the volume root | ✅ done + tested |
 | `Verifier` (the shepherd) seam + `NoVerifier` | ✅ seam in; fs-verity (SHA-256 and SHA-512) and dm-verity landed |
 | `fsverity_digest` and `MerkleVerifier`: fs-verity file digests, byte-identical to `fsverity digest` | ✅ both algorithms, 1 KiB to 64 KiB blocks, checked against fsverity-utils |
 | `DmVeritySource`: a dm-verity hash tree reader over any `BlockSource`, against a root hash you trust | ✅ checked against `veritysetup` |
