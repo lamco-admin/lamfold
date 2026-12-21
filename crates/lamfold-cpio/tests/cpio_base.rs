@@ -84,18 +84,23 @@ fn builds_tree_reads_files_and_symlink() {
     assert!(fs.lookup(root, "nope", &mut cx).unwrap().is_none());
 }
 
+const FILE: usize = 0o100_644;
+const DIR: usize = 0o040_755;
+const LINK: usize = 0o120_777;
+
 /// A newc archive of regular files, each holding its own name.
 fn newc(names: &[&str]) -> Vec<u8> {
+    let records: Vec<_> = names.iter().map(|n| (*n, FILE, *n)).collect();
+    archive(&records)
+}
+
+/// A newc archive of `(name, mode, data)` records.
+fn archive(records: &[(&str, usize, &str)]) -> Vec<u8> {
     let mut out = Vec::new();
-    for (ino, name) in names.iter().chain(&["TRAILER!!!"]).enumerate() {
-        let data: &[u8] = if *name == "TRAILER!!!" {
-            b""
-        } else {
-            name.as_bytes()
-        };
+    for (ino, &(name, mode, data)) in records.iter().chain(&[("TRAILER!!!", 0, "")]).enumerate() {
         let fields = [
             ino + 1,
-            0o100_644,
+            mode,
             0,
             0,
             1,
@@ -115,7 +120,7 @@ fn newc(names: &[&str]) -> Vec<u8> {
         out.extend_from_slice(name.as_bytes());
         out.push(0);
         out.resize(out.len().next_multiple_of(4), 0);
-        out.extend_from_slice(data);
+        out.extend_from_slice(data.as_bytes());
         out.resize(out.len().next_multiple_of(4), 0);
     }
     out
@@ -151,4 +156,65 @@ fn dotdot_in_a_record_name_is_the_parent() {
     assert_eq!(names(&mut fs, &mut cx, "/"), ["d", "top"]);
     assert_eq!(names(&mut fs, &mut cx, "/d"), ["e", "g"]);
     assert_eq!(names(&mut fs, &mut cx, "/d/e"), ["f"]);
+}
+
+#[test]
+fn a_link_in_the_middle_of_a_record_name_is_followed() {
+    let image = archive(&[
+        ("usr", DIR, ""),
+        ("usr/bin", DIR, ""),
+        ("usr/bin/tool", FILE, "tool"),
+        ("bin", LINK, "usr/bin"),
+        ("abs", LINK, "/usr/bin/"),
+        ("twice", LINK, "bin"),
+        ("gone", LINK, "nowhere"),
+        ("onfile", LINK, "usr/bin/tool"),
+        ("spin", LINK, "spin"),
+        ("empty", LINK, ""),
+        ("was", LINK, "usr"),
+        ("bin/sh", FILE, "sh"),
+        ("abs/a", FILE, "a"),
+        ("twice/b", FILE, "b"),
+        ("bin/../up", FILE, "up"),
+        ("gone/x", FILE, "x"),
+        ("onfile/../y", FILE, "y"),
+        ("spin/z", FILE, "z"),
+        ("empty/n", FILE, "n"),
+        ("was", DIR, ""),
+        ("was/in", FILE, "in"),
+    ]);
+    let nov = NoVerifier;
+    let mut cx = SubstrateCtx { verifier: &nov };
+    let mut fs = Cpio::open(SliceSource::new(&image), &mut cx).unwrap();
+    for (path, want) in [
+        ("/usr/bin/sh", "sh"),
+        ("/usr/bin/a", "a"),
+        ("/usr/bin/b", "b"),
+        ("/usr/up", "up"),
+        ("/was/in", "in"),
+        // The kernel follows an empty target to the link's directory.
+        ("/n", "n"),
+    ] {
+        assert_eq!(
+            read_path(&mut fs, &mut cx, path).unwrap(),
+            want.as_bytes(),
+            "{path}"
+        );
+    }
+    let mut names = |path| {
+        read_dir_path(&mut fs, &mut cx, path)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.name)
+            .collect::<Vec<_>>()
+    };
+    // Nothing is created for a name that leads through a link the kernel
+    // couldn't follow.
+    assert_eq!(
+        names("/"),
+        ["abs", "bin", "empty", "gone", "n", "onfile", "spin", "twice", "usr", "was"]
+    );
+    assert_eq!(names("/usr"), ["bin", "up"]);
+    assert_eq!(names("/usr/bin"), ["a", "b", "sh", "tool"]);
+    assert_eq!(names("/was"), ["in"]);
 }
