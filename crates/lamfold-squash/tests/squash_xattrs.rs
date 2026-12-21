@@ -64,6 +64,40 @@ fn every_attribute_of_a_mksquashfs_image() {
     assert_eq!(manifest_of(img, uncached), expected);
 }
 
+/// Each compressor's image has one node of each extended inode type that keeps
+/// its xattr index in a different place.
+#[test]
+fn every_extended_inode_type_under_each_compressor() {
+    let images: [&[u8]; 0] = [];
+    let mut images = images.to_vec();
+    #[cfg(feature = "gzip")]
+    images.push(fixture!("features-gzip.sqfs"));
+    #[cfg(feature = "lz4")]
+    images.push(fixture!("features-lz4.sqfs"));
+    #[cfg(feature = "lzo")]
+    images.push(fixture!("features-lzo.sqfs"));
+    #[cfg(feature = "zstd")]
+    images.push(fixture!("features-zstd19.sqfs"));
+    for img in images {
+        let mut fs = SquashFs::open_with_policy(SliceSource::new(img), Default::default()).unwrap();
+        let root = fs.root();
+        for (name, value) in [
+            ("xchr", "1"),
+            ("xblk", "2"),
+            ("xfifo", "3"),
+            ("xsock", "4"),
+            ("xlink", "5"),
+        ] {
+            let node = with_cx(|cx| fs.lookup(root, name, cx)).unwrap().unwrap();
+            assert_eq!(
+                pairs(fs.xattrs(node).unwrap()),
+                [(b"security.a".to_vec(), value.as_bytes().to_vec())],
+                "{name}"
+            );
+        }
+    }
+}
+
 /// The attributes of a root whose list is `list`, claimed to hold `count`.
 fn root_with(list: &[u8], count: u32) -> Image {
     let mut img = Image::new();

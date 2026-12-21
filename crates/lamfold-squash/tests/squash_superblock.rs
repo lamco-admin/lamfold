@@ -3,7 +3,7 @@
 mod common;
 
 use common::*;
-use lamfold::FoldError;
+use lamfold::{FoldError, FoldFrontend};
 
 fn sample() -> Vec<u8> {
     let mut img = Image::new();
@@ -111,4 +111,52 @@ fn the_root_is_a_directory() {
     let file = img.file(b"x");
     let img = img.finish(file);
     assert!(matches!(refusal(&img), FoldError::Corrupt(_)));
+}
+
+#[test]
+fn legacy_lzma1_and_unknown_compressors_are_unsupported() {
+    for id in [0u16, 2, 7] {
+        let e = refusal(&patched(20, &id.to_le_bytes()));
+        assert!(matches!(e, FoldError::Unsupported(_)), "{id}: {e:?}");
+    }
+}
+
+/// The flags repeat what block headers and table offsets already say. The
+/// options flag is only acted on for xz.
+#[test]
+fn every_flag_reads_the_same_set_or_clear() {
+    let listing = |img: &[u8]| {
+        let mut fs = open(img).unwrap();
+        let root = fs.root();
+        with_cx(|cx| {
+            let entries = fs.read_dir(root, cx).unwrap();
+            let mut buf = [0u8; 16];
+            let n = fs.read_at(entries[0].node, 0, &mut buf, cx).unwrap();
+            (format!("{entries:?}"), buf[..n].to_vec())
+        })
+    };
+    let plain = listing(&sample());
+    for bit in 0..16 {
+        assert_eq!(listing(&patched(24, &(1u16 << bit).to_le_bytes())), plain);
+    }
+    assert_eq!(listing(&patched(24, &u16::MAX.to_le_bytes())), plain);
+}
+
+#[test]
+fn an_inode_type_past_the_fourteen_is_corrupt() {
+    for kind in [0u16, 15, u16::MAX] {
+        let mut img = Image::new();
+        let mut inode = kind.to_le_bytes().to_vec();
+        inode.resize(16, 0);
+        let odd = img.inode(&inode);
+        let root = img.dir(&[entry("odd", odd, FILE)]);
+        let img = img.finish(root);
+        let mut fs = open(&img).unwrap();
+        let root = fs.root();
+        let e = with_cx(|cx| {
+            let node = fs.lookup(root, "odd", cx).unwrap().unwrap();
+            fs.metadata(node, cx).unwrap_err()
+        });
+        assert!(matches!(e, FoldError::Corrupt(_)), "{kind}: {e:?}");
+    }
 }

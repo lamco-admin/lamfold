@@ -22,6 +22,8 @@ All notable changes to lamfold-squash are documented here. The format is based o
   up by its inode number through the export table.
 - `OffsetSource` and `SquashFs::open_at`: Mount an image that starts at a byte
   offset of a larger source, as an AppImage's does.
+- README tables of every inode type and superblock flag, saying which are
+  read and which are ignored.
 - Tests against `mksquashfs` images for lz4, lz4hc, lzo, zstd levels, each xz
   branch filter, sparse files, hard links, devices, fifos and sockets.
 - Tests that reach each sum of image-supplied offsets through a superblock that

@@ -34,11 +34,50 @@ Spec: `the lamfold design spec` §4.
 | Extended attributes (`user.`, `trusted.`, `security.`), inline and shared values, from `SquashFs::xattrs` | Read |
 | The export table: A node from its inode number, `SquashFs::node_by_inode_number` | Read |
 
-Legacy `lzma1` (id 2) and every version but 4.0 are refused with `Unsupported`.
+Legacy `lzma1` (id 2) and every version but 4.0 are refused with `Unsupported`. A
+big-endian image from before 4.0 starts with `sqsh`, not `hsqs`, and is
+`Corrupt` for its magic.
 A superblock that contradicts itself or points outside the file system is
 `Corrupt`. Verified against real
 `mksquashfs` images, including a 600 MiB sparse file larger than lamfold's
 whole-file read cap. `#![forbid(unsafe_code)]`.
+
+### Inode types
+
+| type | basic, extended | |
+| ---- | --------------- | - |
+| Directory | 1, 8 | Read, with the index of an extended one |
+| Regular file | 2, 9 | Read, sparse blocks and fragment tail included |
+| Symlink | 3, 10 | Read |
+| Block and character device | 4 and 5, 11 and 12 | Read as `FileKind::Other`; the device number is ignored |
+| Fifo and socket | 6 and 7, 13 and 14 | Read as `FileKind::Other` |
+| Any other number | | `Corrupt` |
+
+An inode's mode, owner, group, modification time, number and xattr index are
+read. Its link count, a directory's parent number and a sparse file's saved byte
+count are ignored.
+
+### Superblock flags
+
+The reader acts on one flag. The rest repeat what the image says elsewhere or
+record how it was made.
+
+| flag | | |
+| ---- | - | - |
+| `0x0001` | Inodes stored uncompressed | Ignored: Each metadata block says |
+| `0x0002` | Data stored uncompressed | Ignored: Each block size says |
+| `0x0004` | Unused in 4.0 | Ignored |
+| `0x0008` | Fragments stored uncompressed | Ignored: Each block size says |
+| `0x0010` | No fragments | Ignored: Each file inode says |
+| `0x0020` | Always fragments | Ignored |
+| `0x0040` | Duplicate files stored once | Ignored |
+| `0x0080` | Exportable | Ignored: The export table's offset says |
+| `0x0100` | Xattrs stored uncompressed | Ignored: Each metadata block says |
+| `0x0200` | No xattrs | Ignored: The xattr table's offset says |
+| `0x0400` | Compressor options follow the superblock | Read for xz, to refuse a bad dictionary size; other compressors' options don't change how a block decodes and are ignored |
+| `0x0800` | Ids stored uncompressed | Ignored: Each metadata block says |
+
+Of the rest of the superblock, the image's creation time is ignored.
 
 ## An image inside a larger file
 
