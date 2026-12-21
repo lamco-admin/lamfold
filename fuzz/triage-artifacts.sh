@@ -5,7 +5,7 @@
 #   fuzz/triage-artifacts.sh [target...]     (all targets with artifacts by default)
 set -u
 cd "$(dirname "$0")"
-bin=target/x86_64-unknown-linux-gnu/release
+bin=${CARGO_TARGET_DIR:-target}/x86_64-unknown-linux-gnu/release
 targets=("$@")
 [ ${#targets[@]} -eq 0 ] && targets=($(ls artifacts 2>/dev/null))
 

@@ -323,6 +323,63 @@ fn a_frame_whose_size_field_lies_is_refused_when_it_would_fit() {
     assert!(decode_stream(StreamCodec::Zstd, &lie, 4096).is_err());
 }
 
+/// Frames that declare a content size of 2^64-1 and hold one byte or 82,432: Raw
+/// and run-length blocks, no checksum. C zstd takes that size to mean none is
+/// declared and decodes all three. `fuzz_zstd_frame_checks` found them.
+const ALL_ONES_SIZE: &[(&[u8], usize)] = &[
+    (
+        &[
+            0x28, 0xb5, 0x2f, 0xfd, 0xd0, 0x3b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+            0x09, 0x00, 0x00, 0x00,
+        ],
+        1,
+    ),
+    (
+        &[
+            0x28, 0xb5, 0x2f, 0xfd, 0xd0, 0x44, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+            0x09, 0x00, 0x00, 0x13,
+        ],
+        1,
+    ),
+    (
+        &[
+            0x28, 0xb5, 0x2f, 0xfd, 0xd0, 0x52, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+            0x03, 0x10, 0x0a, 0x32,
+        ],
+        82_432,
+    ),
+];
+
+#[test]
+fn a_declared_size_of_all_ones_is_a_size_the_frame_does_not_have() {
+    for &(frame, holds) in ALL_ONES_SIZE {
+        let mut buf = vec![0u8; 1 << 20];
+        for refused in [
+            decode_into(Codec::Zstd, frame, &mut buf).map(drop),
+            decode(Codec::Zstd, frame, 1 << 20).map(drop),
+            decode_stream(StreamCodec::Zstd, frame, 1 << 20).map(drop),
+        ] {
+            assert!(
+                matches!(refused, Err(FoldError::FileTooLarge { .. })),
+                "{refused:?}"
+            );
+        }
+        // With no cap to be over, the decoded size is what gives it away.
+        #[cfg(target_pointer_width = "64")]
+        {
+            let e = decode_stream(StreamCodec::Zstd, frame, usize::MAX).unwrap_err();
+            assert!(
+                matches!(e, FoldError::Corrupt("zstd_content_size")),
+                "{e:?}"
+            );
+        }
+        // Only the size field is at fault: The true size there decodes.
+        let mut honest = frame.to_vec();
+        honest[6..14].copy_from_slice(&(holds as u64).to_le_bytes());
+        assert_eq!(decode_into(Codec::Zstd, &honest, &mut buf).unwrap(), holds);
+    }
+}
+
 /// Damaged frames with a run-length literals section and one sequence coded
 /// with the predefined tables, carrying neither a checksum nor a content size.
 /// C zstd 1.5.7 refuses all five ("Data corruption detected"), ruzstd decodes
