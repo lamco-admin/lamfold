@@ -18,8 +18,9 @@ use crate::frontend::{DirEntry, FileKind, FoldFrontend, Metadata, NodeId, Substr
 use crate::read_cap::checked_full_read_len;
 use crate::source::BlockSource;
 
-/// Maximum symlinks followed while resolving one path (loop/`ELOOP` guard).
-pub const MAX_SYMLINKS: u32 = 16;
+/// Maximum symlinks followed while resolving one path (loop/`ELOOP` guard), the number Linux
+/// follows.
+pub const MAX_SYMLINKS: u32 = 40;
 
 /// Most directories a path can be below the root: What `..` can walk back up.
 const MAX_PATH_DEPTH: usize = 1024;
@@ -590,5 +591,22 @@ mod tests {
             assert_eq!(md.kind, FileKind::Directory, "{path}");
         }
         assert_eq!(read(&mut fs, "/dir_slash/f").unwrap(), b"in d");
+    }
+
+    #[test]
+    fn follows_as_many_links_as_linux_does() {
+        // `l1` is one link from `top`, `lN` is N.
+        let mut fs = MockFs::parents();
+        let mut target = String::from("top");
+        for n in 1..=41 {
+            let name = alloc::format!("l{n}");
+            fs.add(0, &name, FileKind::Symlink, &target);
+            target = name;
+        }
+        assert_eq!(read(&mut fs, "/l40").unwrap(), b"top");
+        assert!(matches!(
+            read(&mut fs, "/l41"),
+            Err(FoldError::InvalidPath("too many symlinks"))
+        ));
     }
 }

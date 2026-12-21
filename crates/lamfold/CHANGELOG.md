@@ -21,6 +21,8 @@ crate keeps its own changelog.
   They resolved to the file. A name after a non-directory is `NotDirectory`
   too, whatever the frontend's `lookup` says. A trailing `/` after a link to a
   directory still follows it.
+- Behavior change: `MAX_SYMLINKS` is 40, the number Linux follows, where it was
+  16. Chains of 17 to 40 links now resolve.
 - One resolution is limited to 4096 components, symlink targets included
   (`InvalidPath("path too long")`), and 1024 levels below the root
   (`InvalidPath("path too deep")`).
