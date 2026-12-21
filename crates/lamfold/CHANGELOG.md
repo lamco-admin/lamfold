@@ -35,6 +35,11 @@ crate keeps its own changelog.
 
 ### Fixed
 
+- The MicroLZMA decoders refuse a `props` that isn't the inverse of the span's
+  first byte, where that byte was ignored. Decoding with other properties than
+  the stream's can succeed with wrong bytes. A caller that passed a fixed
+  `0x5d` gets an error for a volume built with other lc, lp or pb, and can pass
+  `!span[0]`, as `lamfold-erofs` does.
 - A gzip header that carries a CRC16 (FHCRC) is checked against it, and a
   mismatch is `FoldError::Corrupt`. The two bytes were skipped.
 - An LZ4 legacy stream cut inside a block is `FoldError::Corrupt`, where the

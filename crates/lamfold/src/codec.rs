@@ -192,10 +192,11 @@ pub fn lz4_block_with_dict_into(_: &[u8], _: &[u8], _: &mut [u8]) -> Result<()> 
 /// (the decompressed length is known). [`decode`]`(Codec::Xz, ..)` is the wrong
 /// path here: `XzReader` requires the `.xz` magic and rejects MicroLZMA.
 ///
-/// `span` is the on-disk stream whose **first byte is a discard slot** occupying
-/// LZMA1's mandatory leading `0x00`; this swaps it for `0x00` and feeds the rest
-/// verbatim. `props` is the LZMA properties byte (mkfs writes the constant
-/// `0x5d` = lc3/lp0/pb2). `dict_size` is the volume's configured window; it is a
+/// `span` is the on-disk stream whose **first byte is the properties byte,
+/// inverted**, in place of LZMA1's mandatory leading `0x00`; this swaps it for
+/// `0x00` and feeds the rest verbatim. `props` is the LZMA properties byte and
+/// has to equal `!span[0]`, or the call is [`FoldError::Decompress`]. mkfs
+/// writes `0x5d` = lc3/lp0/pb2 unless told otherwise. `dict_size` is the volume's configured window; it is a
 /// floor, not the literal window — on a barely-compressible multi-block pcluster
 /// the encoder's match distances reach across the whole decompressed output, so
 /// the window is widened to `max(dict_size, expected_len)` (a larger window never
@@ -229,13 +230,7 @@ pub fn microlzma_block_decode_with_dict_limit(
     max_dict_bytes: usize,
 ) -> Result<Vec<u8>> {
     let _ = checked_block_len(expected_len as u64)?;
-    let (&discard, body) = span
-        .split_first()
-        .ok_or(FoldError::Decompress("erofs microlzma: empty span"))?;
-    let _ = discard; // the slot value (mkfs writes 0xA2) is overwritten below
-    let mut stream = Vec::with_capacity(span.len());
-    stream.push(0x00u8);
-    stream.extend_from_slice(body);
+    let stream = microlzma_as_lzma1(span, props, 0)?;
     let window = core::cmp::max(dict_size, expected_len as u32);
     crate::lzma_decode::lzma_raw_block(&stream, props, window, expected_len, max_dict_bytes)
 }
@@ -272,19 +267,25 @@ pub fn microlzma_block_decode_into_with_dict_limit(
     max_dict_bytes: usize,
 ) -> Result<()> {
     let _ = checked_block_len(out.len() as u64)?;
-    let stream = microlzma_as_lzma1(span, 0)?;
+    let stream = microlzma_as_lzma1(span, props, 0)?;
     let window = core::cmp::max(dict_size, out.len() as u32);
     crate::lzma_decode::lzma_raw_block_into(&stream, props, window, out, max_dict_bytes)
 }
 
 /// A MicroLZMA span as the raw LZMA1 stream the decoder reads: The span's first
-/// byte is the discard slot, and LZMA1 wants a 0x00 there. `pad` zero bytes
-/// follow the span.
+/// byte holds the properties inverted where LZMA1 wants a 0x00. They have to be
+/// the `props` the caller passed, because other properties decode the stream to
+/// other bytes, not always with an error. `pad` zero bytes follow the span.
 #[cfg(feature = "codec-xz")]
-fn microlzma_as_lzma1(span: &[u8], pad: usize) -> Result<Vec<u8>> {
-    let (_, body) = span
+fn microlzma_as_lzma1(span: &[u8], props: u8, pad: usize) -> Result<Vec<u8>> {
+    let (&inverted, body) = span
         .split_first()
         .ok_or(FoldError::Decompress("erofs microlzma: empty span"))?;
+    if !inverted != props {
+        return Err(FoldError::Decompress(
+            "erofs microlzma: properties byte mismatch",
+        ));
+    }
     let mut stream = Vec::new();
     stream
         .try_reserve_exact(span.len() + pad)
@@ -312,7 +313,7 @@ pub fn microlzma_block_decode_prefix_into_with_dict_limit(
     // The range decoder reads a few bytes ahead of the symbol it is on, so a
     // stream cut off at the span's end needs some past it for its last symbols;
     // zeros do, and nothing is decoded from them that the caller asked for.
-    let stream = microlzma_as_lzma1(span, 16)?;
+    let stream = microlzma_as_lzma1(span, props, 16)?;
     let window = core::cmp::max(dict_size, out.len() as u32);
     crate::lzma_decode::lzma_raw_prefix_into(&stream, props, window, out, max_dict_bytes)
 }
