@@ -30,6 +30,11 @@ directory tree. Spec: `the lamfold design spec` §4.
 | **A compressed archive in the chain** (gzip, zstd, xz, legacy `.lzma` and LZ4 legacy frames from `lz4 -l`, what the kernel accepts) | Decoded with `lamfold::decode_stream`, and the archives inside folded in (0.1.2) |
 | A bzip2 or LZO (lzop) archive | Refused: `Unsupported("stream_bzip2")`, `Unsupported("stream_lzo")` |
 | A compressed archive inside a decompressed one | Refused as corrupt, as the kernel does |
+| An initramfs that starts with zero bytes or with a compressed archive | Read, as the kernel unpacks it (`probe` looks only for an uncompressed archive's magic at the first byte) |
+| Input that holds no archive (empty, zeros, text) | Refused: `Corrupt("cpio_not_an_archive")`; an odc or binary archive cut short is `Corrupt("cpio_truncated")` |
+| A file or link record on a directory that has entries | The directory stays, as the kernel's `rmdir` fails on it; an empty directory is replaced |
+| A name with a NUL in it | Ends at the NUL, as the kernel reads it |
+| A tree past 262,144 entries, 524,288 records or 32 MiB of names, or 4,194,304 path lookups | Refused: `Unsupported("cpio_too_many_entries")`, `"cpio_names_too_large"` or `"cpio_path_work_exceeded"` |
 
 The whole input is read into memory once (read-capped), and the decompressed
 members together are capped at `lamfold::MAX_BOOT_FILE_BYTES` (512 MiB). Debian
