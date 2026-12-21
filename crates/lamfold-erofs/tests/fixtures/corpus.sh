@@ -8,7 +8,9 @@
 #     tests/fixtures/corpus.sh
 #
 # MKFS86 is erofs-utils 1.8.6 or later, MKFS94 is 1.9.4 or later, MKFS64 is 1.9.4
-# built with MAX_BLOCK_SIZE=65536 (blocks above 4 KiB). A line for a tool that
+# built with MAX_BLOCK_SIZE=65536 (blocks above 4 KiB), MKFSDEV is the dev branch
+# (the metabox and some 48-bit options need it; commit 0538bc0 was used). An option
+# BLOB is replaced by a blob device path and the walker is given it. A line for a tool that
 # isn't set is skipped. The trees are the fixtures' own (fragments-tree.py and
 # blocks-tree.py); the tail-size and block-size classes are in them.
 set -uo pipefail
@@ -21,16 +23,19 @@ WALK=$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys
 python3 $FX/fragments-tree.py "$WORK/frag" "$WORK/frag.sha" >/dev/null
 python3 $FX/blocks-tree.py "$WORK/blocks" "$WORK/blocks.sha" >/dev/null
 python3 $FX/blocks-tree.py "$WORK/blocks-large" "$WORK/blocks-large.sha" large >/dev/null
-for t in frag blocks blocks-large; do python3 $FX/tree-manifest.py "$WORK/$t" > "$WORK/$t.manifest"; done
+python3 $FX/devices-tree.py "$WORK/dev" "$WORK/dev.sha" small >/dev/null
+for t in frag blocks blocks-large dev; do python3 $FX/tree-manifest.py "$WORK/$t" > "$WORK/$t.manifest"; done
 fail=0; total=0
 # name|tool|tree|options|expected (ok, or a substring of the open error)
 while IFS='|' read -r name tool tree opts expect; do
   [ -z "$name" ] && continue
-  case $tool in 86) mk=${MKFS86:-};; 94) mk=${MKFS94:-};; 64) mk=${MKFS64:-};; esac
+  case $tool in 86) mk=${MKFS86:-};; 94) mk=${MKFS94:-};; 64) mk=${MKFS64:-};; dev) mk=${MKFSDEV:-};; esac
   [ -z "$mk" ] && continue
   total=$((total + 1))
+  blob=""
+  case $opts in *BLOB*) : > "$WORK/$name.blob"; blob="--device $WORK/$name.blob"; opts=${opts//BLOB/$WORK/$name.blob};; esac
   if ! $mk -d0 $opts "$WORK/$name.erofs" "$WORK/$tree" >/dev/null 2>&1; then echo "SKIP $name (mkfs refused the options)"; continue; fi
-  "$WALK" "$WORK/$name.erofs" > "$WORK/$name.out" 2>&1
+  "$WALK" $blob "$WORK/$name.erofs" > "$WORK/$name.out" 2> "$WORK/$name.err"
   if [ "$expect" = ok ]; then
     if diff -q "$WORK/$name.out" "$WORK/$tree.manifest" >/dev/null; then echo "ok   $name"; else echo "FAIL $name"; fail=$((fail + 1)); fi
   else
@@ -78,9 +83,30 @@ b64k-plain|64|blocks-large|-b65536|ok
 b64k-lzma|64|blocks-large|-b65536 -zlzma|ok
 b64k-fragments|64|blocks-large|-b65536 -zlz4 -E fragments|ok
 b64k-chunk|64|blocks-large|-b65536 --chunksize=131072|ok
-48bit|94|frag|-E 48bit|48-bit layout
-48bit-lz4|94|frag|-zlz4 -E 48bit|48-bit layout
-metabox|94|frag|-zlz4 -m4096|metabox
+48bit|94|frag|-E 48bit|ok
+48bit-lz4|94|frag|-zlz4 -E 48bit|ok
+metabox|94|frag|-zlz4 -m4096|ok
+dev-chunk4k|94|dev|--chunksize=4096|ok
+dev-blob-1.8.6|86|dev|--chunksize=4096 --blobdev=BLOB|ok
+dev-blob-1.9.4|94|dev|--chunksize=8192 --blobdev=BLOB|ok
+dev-blob-idx|dev|dev|--chunksize=4096 -E force-chunk-indexes --blobdev=BLOB|ok
+dev-blob-b1024|dev|dev|-b1024 --chunksize=4096 --blobdev=BLOB|ok
+bits48-plain|94|frag|-E 48bit|ok
+bits48-dot-omitted|94|dev|-E 48bit,dot-omitted|ok
+bits48-lz4hc|94|frag|-E 48bit -zlz4hc|ok
+bits48-lzma-C1M|dev|frag|-E 48bit -zlzma -C1048576|ok
+bits48-zstd|dev|frag|-E 48bit -zzstd|ok
+bits48-deflate|dev|frag|-E 48bit -zdeflate|ok
+bits48-fragments|dev|frag|-E 48bit,fragments -zlz4|ok
+bits48-ztailpacking|94|frag|-E 48bit,ztailpacking -zlz4hc|ok
+bits48-chunk-blob|dev|dev|-E 48bit --chunksize=4096 --blobdev=BLOB|ok
+bits48-b64k-lzma|64|blocks-large|-E 48bit -b65536 -zlzma|ok
+metabox-lz4hc|94|frag|-m4096 -zlz4hc|ok
+metabox-lzma-allfrag|dev|frag|-m4096:lzma -zlzma -E all-fragments,fragdedupe=inode|ok
+metabox-ztailpacking|dev|frag|-m4096 -zlz4hc -E ztailpacking|ok
+metabox-dedupe|94|frag|-m4096 -zlz4 -E dedupe|ok
+metabox-chunk-blob|dev|dev|-m4096 --chunksize=4096 --blobdev=BLOB|ok
+metabox-b8k|64|blocks|-m8192 -b8192 -zlz4|ok
 COMBOS
 echo "$((total - fail)) of $total as expected"
 exit $((fail > 0))

@@ -115,7 +115,7 @@ All notable changes to lamfold-erofs are documented here. The format is based on
   reader.
 - `examples/walk.rs` and `tests/fixtures/corpus.sh`: the walker prints every
   node of an image (kind, mode, size, SHA-256, symlink target) in the format of
-  `tree-manifest.py`, and the script builds the images of 44 option sets with the
+  `tree-manifest.py`, and the script builds the images of 65 option sets with the
   mkfs.erofs builds you give it and diffs the two. Run it before a release.
 - Deduplicated (`-E dedupe`) pclusters read for every algorithm. They decode to
   more bytes than a file uses, and the reader insisted on its own length: LZ4 was

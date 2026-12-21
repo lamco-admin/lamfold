@@ -60,7 +60,7 @@ unpacks them (`fixture!("NAME")`), `pack-fixtures.sh` packs new ones and each
 first: `zstd -d NAME.zst`. A test (`fixture_storage.rs`) fails if a raw image is
 committed.
 
-`corpus.sh` is the wider regression run: It builds the images of 44
+`corpus.sh` is the wider regression run: It builds the images of 65
 option sets from the same trees with whichever mkfs.erofs builds you give it,
 walks each with `examples/walk.rs` and diffs the listing, every file's SHA-256
 and every symlink target against `tree-manifest.py` of the source tree. Run it
