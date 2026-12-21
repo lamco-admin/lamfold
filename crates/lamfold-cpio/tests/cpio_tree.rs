@@ -220,3 +220,101 @@ fn a_tree_of_a_hundred_thousand_nodes_opens() {
     let mut fs = open(&image).unwrap();
     assert_eq!(names(&mut fs, "/d7").len(), 1000);
 }
+
+const GZIP_ONLY: &[u8] = include_bytes!("fixtures/gzip_only.cpio");
+const MAIN_ODC: &[u8] = include_bytes!("fixtures/main_odc.cpio");
+const MAIN_BIN: &[u8] = include_bytes!("fixtures/main_bin.cpio");
+
+fn assert_not_an_archive(image: &[u8], what: &str) {
+    match refusal(image) {
+        FoldError::Corrupt("cpio_not_an_archive") => {}
+        other => panic!("{what}: {other:?}"),
+    }
+}
+
+/// Published 0.1.2 opened each of these as an empty tree, so a caller that
+/// skipped `probe` read a partition of zeros as an initramfs with nothing in it.
+#[test]
+fn input_that_isn_t_an_archive_is_refused() {
+    assert_not_an_archive(b"", "empty");
+    assert_not_an_archive(&[0; 4096], "zeros");
+    assert_not_an_archive(&[0xAB; 4096], "0xAB");
+    assert_not_an_archive(&b"just some text, not a cpio archive\n".repeat(60), "text");
+    assert_not_an_archive(b"070707 but nothing a header would hold", "bad odc");
+    // A record header that stops short is an archive that ends early, not
+    // another format.
+    assert_not_an_archive(&MAIN_ODC[..50], "odc cut in the header");
+    assert_not_an_archive(&MAIN_BIN[..20], "binary cut in the header");
+}
+
+/// An archive of only a trailer is an archive, and empty.
+#[test]
+fn an_archive_with_only_a_trailer_is_empty() {
+    let image = archive(&[]);
+    let mut fs = open(&image).unwrap();
+    assert!(names(&mut fs, "/").is_empty());
+}
+
+/// The kernel skips zero bytes before an archive, so an initramfs padded in
+/// front reads as the archive does.
+#[test]
+fn zero_bytes_before_an_archive_are_skipped() {
+    let mut image = vec![0u8; 16];
+    image.extend(archive(&[entry("init", FILE, "#!/bin/sh\n")]));
+    let mut fs = open(&image).unwrap();
+    assert_eq!(read(&mut fs, "/init"), b"#!/bin/sh\n");
+}
+
+/// An initramfs that is one compressed archive, as `mkinitramfs` writes it
+/// without microcode, is read as the kernel does. Published 0.1.2 opened it as
+/// an empty tree.
+#[cfg(feature = "gzip")]
+#[test]
+fn a_compressed_archive_first_is_read() {
+    let mut fs = open(GZIP_ONLY).unwrap();
+    assert_eq!(read(&mut fs, "/init"), b"#!/bin/sh\necho init\n");
+    assert_eq!(read(&mut fs, "/lib/c.so"), b"one file, three names\n");
+}
+
+/// With the codec off the refusal names the missing codec, not an empty tree.
+/// Another crate in the build can switch the codec on for `lamfold` anyway, so
+/// the test asks it.
+#[cfg(not(feature = "gzip"))]
+#[test]
+fn a_compressed_archive_first_names_the_missing_codec() {
+    let missing = matches!(
+        lamfold::decode_stream(lamfold::StreamCodec::Gzip, GZIP_ONLY, 1 << 20),
+        Err(FoldError::Unsupported(_))
+    );
+    if !missing {
+        assert!(open(GZIP_ONLY).is_ok());
+        return;
+    }
+    match refusal(GZIP_ONLY) {
+        FoldError::Unsupported(what) => assert!(what.contains("deflate"), "{what}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn single_odc_and_binary_archives_read() {
+    for (image, what) in [(MAIN_ODC, "odc"), (MAIN_BIN, "binary")] {
+        let mut fs = open(image).unwrap();
+        assert_eq!(read(&mut fs, "/init"), b"#!/bin/sh\necho init\n", "{what}");
+        assert_eq!(read(&mut fs, "/etc/os-release").len(), 28, "{what}");
+    }
+}
+
+/// Published 0.1.2 opened a single archive cut short with the records before
+/// the cut and no error.
+#[test]
+fn a_single_archive_cut_short_is_refused() {
+    for (image, what) in [(MAIN_ODC, "odc"), (MAIN_BIN, "binary")] {
+        for cut in [image.len() / 3, image.len() / 2] {
+            match refusal(&image[..cut]) {
+                FoldError::Corrupt("cpio_truncated") => {}
+                other => panic!("{what} cut at {cut}: {other:?}"),
+            }
+        }
+    }
+}

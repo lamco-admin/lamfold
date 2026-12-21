@@ -12,9 +12,12 @@
 //! know where each archive ends), single odc and old binary archives (through
 //! the reused [`cpio_reader`], MIT OR Apache-2.0), regular files, hard links,
 //! directories (explicit or implied by a nested path), and symlinks
-//! (`read_link`). A compressed archive in the chain is refused as
-//! `Unsupported("cpio_compressed_member")`. The whole input is read into
-//! memory (read-capped), which suits an initramfs.
+//! (`read_link`). A gzip, zstd, xz, lzma or LZ4 archive, first or later in the
+//! chain, is decoded, and one whose codec is off is refused as `Unsupported`. Input
+//! that holds no archive is refused as `Corrupt("cpio_not_an_archive")`, and an
+//! archive that asks for more than 262,144 entries or 32 MiB of names as
+//! `Unsupported`. The whole input is read into memory (read-capped), which suits
+//! an initramfs.
 
 #![cfg_attr(not(any(test, feature = "std")), no_std)]
 #![forbid(unsafe_code)]

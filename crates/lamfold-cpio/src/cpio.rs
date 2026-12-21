@@ -36,6 +36,10 @@ const NEWC_HEADER: usize = 110;
 const NEWC_MAGIC: &[u8] = b"070701";
 const CRC_MAGIC: &[u8] = b"070702";
 const TRAILER: &[u8] = b"TRAILER!!!";
+/// The odc (`070707`) header is 76 bytes, and the old binary one 26; a record's
+/// name follows it.
+const ODC_HEADER: usize = 76;
+const BINARY_HEADER: usize = 26;
 /// The kernel's limit on a name (`PATH_MAX`).
 const MAX_NAME: usize = 4096;
 /// What one `open` may build. Every path component a record implies is a node
@@ -420,8 +424,24 @@ fn insert_newc_archive(
     Ok(pos)
 }
 
+/// Whether a record of the odc or old binary format that starts `rest` is the
+/// trailer. `odc` says which of the two formats the archive is.
+fn is_single_trailer(rest: &[u8], odc: bool) -> bool {
+    let (magic, header) = if odc {
+        (rest.starts_with(b"070707"), ODC_HEADER)
+    } else {
+        (
+            rest.starts_with(&[0o161, 0o307]) || rest.starts_with(&[0o307, 0o161]),
+            BINARY_HEADER,
+        )
+    };
+    magic && rest.get(header..header + TRAILER.len()) == Some(TRAILER)
+}
+
 /// Fold a single odc or binary archive into the tree (formats the kernel
-/// doesn't take for an initramfs, so never chained).
+/// doesn't take for an initramfs, so never chained). The reader stops at the
+/// trailer, at the end of the input, and at a record it can't parse, so what's
+/// after the last record read decides whether that was the whole archive.
 fn insert_single(
     buffers: &[Vec<u8>],
     nodes: &mut Vec<Node>,
@@ -429,9 +449,13 @@ fn insert_single(
 ) -> Result<()> {
     let archive = &buffers[0];
     let base = archive.as_ptr() as usize;
+    let odc = archive.starts_with(b"070707");
+    let mut next = 0;
     for entry in cpio_reader::iter_files(archive) {
         let file = entry.file();
         let off = file.as_ptr() as usize - base;
+        // The old binary format pads a record's data to an even length.
+        next = off + file.len() + if odc { 0 } else { file.len() % 2 };
         limits.take_record()?;
         insert(
             buffers,
@@ -446,6 +470,12 @@ fn insert_single(
                 len: file.len(),
             },
         )?;
+    }
+    match archive.get(next.min(archive.len())..) {
+        Some([]) => {}
+        Some(rest) if is_single_trailer(rest, odc) => {}
+        _ if next == 0 => return Err(FoldError::Corrupt("cpio_not_an_archive")),
+        _ => return Err(FoldError::Corrupt("cpio_truncated")),
     }
     Ok(())
 }
@@ -498,10 +528,21 @@ impl<S: BlockSource> FoldFrontend<S> for Cpio<S> {
         src.read_at(0, &mut archive)?;
 
         let mut nodes = vec![Node::dir(0o755)]; // node 0 = root
-        let newc = archive.starts_with(NEWC_MAGIC) || archive.starts_with(CRC_MAGIC);
+                                                // The kernel skips zero bytes before an archive, and takes a compressed
+                                                // one first, as a plain initramfs is. The single formats start at the
+                                                // first byte.
+        let lead = archive.iter().position(|&b| b != 0);
+        let rest = lead.map_or(&[][..], |n| &archive[n..]);
+        let chained = rest.starts_with(NEWC_MAGIC)
+            || rest.starts_with(CRC_MAGIC)
+            || StreamCodec::sniff(rest).is_some();
+        let single = lead == Some(0) && !chained;
+        if !chained && !single {
+            return Err(FoldError::Corrupt("cpio_not_an_archive"));
+        }
         let mut buffers = vec![archive];
         let mut limits = TreeLimits::new();
-        if newc {
+        if chained {
             // The decompressed members together get the same bound as one
             // whole-file read.
             let mut budget = checked_full_read_len(MAX_BOOT_FILE_BYTES)?;

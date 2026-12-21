@@ -16,6 +16,11 @@
 #                     boundary, then a small uncompressed "late" archive, so
 #                     the reader has to find where the compressed member ends.
 #   chain_bzip2.cpio  early + bzip2 main: Recognised, refused.
+#   gzip_only.cpio    The main archive gzipped, with no archive in front: What
+#                     `mkinitramfs` writes when there is no microcode.
+#   main_odc.cpio, main_bin.cpio  The main archive's files in the odc and old
+#                     binary formats (single archives, which the kernel
+#                     doesn't take for an initramfs).
 #   nested_gzip.cpio  early + gzip(gzip(main)): The kernel doesn't decompress
 #                     inside a decompressed member, so this is refused.
 #
@@ -69,4 +74,7 @@ bzip2 -9 -c "$WORK/main.cpio" > "$WORK/main.bz2"
 cat "$WORK/early.cpio" "$WORK/main.bz2" > "$HERE/chain_bzip2.cpio"
 gzip -n -9 -c "$WORK/main.cpio" | gzip -n -9 -c > "$WORK/main.gz.gz"
 cat "$WORK/early.cpio" "$WORK/main.gz.gz" > "$HERE/nested_gzip.cpio"
-ls -l "$HERE"/chain_*.cpio "$HERE"/nested_gzip.cpio
+gzip -n -9 -c "$WORK/main.cpio" > "$HERE/gzip_only.cpio"
+archive "$WORK/main" odc > "$HERE/main_odc.cpio"
+archive "$WORK/main" bin > "$HERE/main_bin.cpio"
+ls -l "$HERE"/chain_*.cpio "$HERE"/nested_gzip.cpio "$HERE"/gzip_only.cpio "$HERE"/main_*.cpio

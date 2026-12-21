@@ -8,6 +8,18 @@ All notable changes to lamfold-cpio are documented here. The format is based on
 
 ### Fixed
 
+- Input that isn't an archive is refused as `Corrupt("cpio_not_an_archive")`.
+  `open` returned an empty tree for an empty input, zeros, text, and anything
+  that wasn't a newc archive first, so a caller that skipped `probe` read a
+  partition of zeros as an initramfs with nothing in it. An archive of only a
+  trailer is still an empty tree.
+- An initramfs that starts with zero bytes or with a compressed archive reads,
+  as the kernel unpacks it. It opened as an empty tree before, though the
+  compressed archive after a microcode archive already read. A compressed first
+  archive whose codec is off is `Unsupported`, naming the codec. `probe` still
+  looks only for an uncompressed archive's magic at the first byte.
+- An odc or binary archive cut short is `Corrupt("cpio_truncated")`. It opened
+  with the records before the cut and no error.
 - `open` caps the tree it builds: 262,144 entries below the root, 524,288
   records in all, and 32 MiB of names. Past a limit it returns
   `Unsupported("cpio_too_many_entries")` or `Unsupported("cpio_names_too_large")`
