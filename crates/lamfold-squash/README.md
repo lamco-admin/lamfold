@@ -28,6 +28,8 @@ Spec: `the lamfold design spec` §4.
 | **`read_at` decodes only the blocks it touches**, so a file of any size reads in pieces | Read (0.1.1) |
 | **A lookup reads only the listing and the entry it matches** | Read |
 | Modes, with the file type, in `Metadata::mode`; uid, gid and mtime from `SquashFs::attributes` | Read |
+| xz with any branch filter (x86, ARM, ARM-Thumb, ARM64, PowerPC, IA-64, SPARC, RISC-V) | Read |
+| Hard links as one node; devices, fifos and sockets as `FileKind::Other`, told apart by `mode` | Read |
 | The directory index of a long listing, which `lookup` uses | Read |
 | xattrs, the export and lookup tables | Not used |
 

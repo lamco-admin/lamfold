@@ -15,6 +15,8 @@ All notable changes to lamfold-squash are documented here. The format is based o
   the directories walked into (2^20).
 - `SquashFs::attributes` and `Attributes`: A node's mode, uid, gid and
   modification time.
+- Tests against `mksquashfs` images for lz4, lz4hc, lzo, zstd levels, each xz
+  branch filter, sparse files, hard links, devices, fifos and sockets.
 
 ### Changed
 

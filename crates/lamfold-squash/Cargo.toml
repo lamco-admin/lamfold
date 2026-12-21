@@ -40,7 +40,9 @@ lzo = ["lamfold/codec-lzo"]
 lamfold = { workspace = true }
 
 [dev-dependencies]
-# The test fixtures are stored zstd-compressed; tests/support/fixture.rs unpacks them.
+# The test fixtures are stored zstd-compressed; tests/support/fixture.rs unpacks
+# them. sha2 checks their files against the manifests.
+sha2 = { workspace = true }
 ruzstd = { workspace = true }
 
 [package.metadata.docs.rs]
