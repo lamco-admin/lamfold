@@ -22,7 +22,7 @@ use core::marker::PhantomData;
 
 use lamfold::{
     checked_full_read_len, decode_stream, BlockSource, DirEntry, FileKind, FoldError, FoldFrontend,
-    Metadata, NodeId, Result, StreamCodec, SubstrateCtx, MAX_BOOT_FILE_BYTES,
+    Metadata, NodeId, Result, StreamCodec, SubstrateCtx, MAX_BOOT_FILE_BYTES, MAX_SYMLINKS,
 };
 
 const S_IFMT: u32 = 0o170_000;
@@ -145,53 +145,98 @@ fn file_kind(mode: u32) -> FileKind {
     }
 }
 
+/// The components of a name or a link target.
+fn components(path: &str) -> impl DoubleEndedIterator<Item = &str> {
+    path.split('/').filter(|c| !c.is_empty() && *c != ".")
+}
+
 /// Fold one archive record into the tree at its path.
-fn insert(nodes: &mut Vec<Node>, path: &str, kind: FileKind, mode: u32, data: Span) {
-    let comps: Vec<&str> = path
-        .split('/')
-        .filter(|c| !c.is_empty() && *c != ".")
-        .collect();
+///
+/// The name resolves as it does when the kernel unpacks it, against the tree as
+/// built so far: A link before the last component is followed, so `..` after
+/// it is the parent of its target. Where the kernel couldn't resolve the name,
+/// the record adds nothing.
+fn insert(
+    buffers: &[Vec<u8>],
+    nodes: &mut Vec<Node>,
+    path: &str,
+    kind: FileKind,
+    mode: u32,
+    data: Span,
+) {
+    // Each component, and whether it's from the record's own name. Only those
+    // may imply a directory; a link target's components have to exist.
+    let mut pending: Vec<(&str, bool)> = components(path).rev().map(|c| (c, true)).collect();
     let mut cur = 0usize;
     let mut parents: Vec<usize> = Vec::new();
-    for (i, comp) in comps.iter().enumerate() {
-        let last = i + 1 == comps.len();
-        // A name resolves as it does when the kernel unpacks it: `..` is the
-        // parent, never a child's name. After a non-directory there is none, and
-        // a name ending in `..` names a directory that already exists, so in
-        // both cases the record adds nothing.
-        if *comp == ".." {
-            if last || nodes[cur].kind != FileKind::Directory {
+    let mut links = 0u32;
+    while let Some((comp, named)) = pending.pop() {
+        // A link is followed only with more of the name to come, so this is the
+        // name's last component.
+        let last = pending.is_empty();
+        if nodes[cur].kind != FileKind::Directory {
+            return;
+        }
+        // `..` is the parent, never a child's name. A name ending in it names a
+        // directory that already exists, so the record adds nothing.
+        if comp == ".." {
+            if last {
                 return;
             }
             cur = parents.pop().unwrap_or(0);
             continue;
         }
-        parents.push(cur);
-        if let Some(&existing) = nodes[cur].children.get(*comp) {
-            cur = existing as usize;
-            // an explicit record can fill in a node first implied by a child
-            if last && kind != FileKind::Directory {
-                nodes[cur].kind = kind;
-                nodes[cur].data = data;
-                nodes[cur].mode = mode;
+        let Some(&existing) = nodes[cur].children.get(comp) else {
+            if !named {
+                return;
             }
+            let id = nodes.len();
+            nodes.push(if last {
+                Node {
+                    kind,
+                    data,
+                    mode,
+                    children: BTreeMap::new(),
+                }
+            } else {
+                Node::dir(0o755)
+            });
+            nodes[cur].children.insert(comp.to_string(), id as NodeId);
+            parents.push(cur);
+            cur = id;
+            continue;
+        };
+        let child = existing as usize;
+        if !last && nodes[child].kind == FileKind::Symlink {
+            links += 1;
+            let link = nodes[child].data;
+            // The kernel makes no link to a target of `PATH_MAX` or more,
+            // which also bounds the work here. An empty target it makes and
+            // follows, staying in the link's directory.
+            if links > MAX_SYMLINKS || link.len >= MAX_NAME {
+                return;
+            }
+            let Ok(target) =
+                core::str::from_utf8(&buffers[link.buf][link.off..link.off + link.len])
+            else {
+                return;
+            };
+            if target.starts_with('/') {
+                cur = 0;
+                parents.clear();
+            }
+            pending.extend(components(target).rev().map(|c| (c, false)));
             continue;
         }
-        let id = nodes.len();
-        nodes.push(if last {
-            Node {
-                kind,
-                data,
-                mode,
-                children: BTreeMap::new(),
-            }
-        } else {
-            Node::dir(0o755)
-        });
-        nodes[cur]
-            .children
-            .insert((*comp).to_string(), id as NodeId);
-        cur = id;
+        parents.push(cur);
+        cur = child;
+        // An explicit record can fill in a node first implied by a child, and a
+        // directory replaces whatever else was there.
+        if last && (kind != FileKind::Directory || nodes[cur].kind != FileKind::Directory) {
+            nodes[cur].kind = kind;
+            nodes[cur].data = data;
+            nodes[cur].mode = mode;
+        }
     }
 }
 
@@ -236,18 +281,19 @@ fn insert_chain(
         if !newc || pos % 4 != 0 {
             return Err(FoldError::Corrupt("cpio_junk_between_archives"));
         }
-        pos = insert_newc_archive(archive, idx, nodes, pos)?;
+        pos = insert_newc_archive(buffers, idx, nodes, pos)?;
     }
 }
 
-/// Fold the newc/CRC archive at `start` of `archive` (buffer `idx`) into the
+/// Fold the newc/CRC archive at `start` of buffer `idx` into the
 /// tree; returns the offset after its trailer.
 fn insert_newc_archive(
-    archive: &[u8],
+    buffers: &[Vec<u8>],
     idx: usize,
     nodes: &mut Vec<Node>,
     start: usize,
 ) -> Result<usize> {
+    let archive = &buffers[idx];
     let mut records = Vec::new();
     let mut pos = start;
     loop {
@@ -285,6 +331,7 @@ fn insert_newc_archive(
             r.data
         };
         insert(
+            buffers,
             nodes,
             name,
             kind,
@@ -297,12 +344,14 @@ fn insert_newc_archive(
 
 /// Fold a single odc or binary archive into the tree (formats the kernel
 /// doesn't take for an initramfs, so never chained).
-fn insert_single(archive: &[u8], nodes: &mut Vec<Node>) {
+fn insert_single(buffers: &[Vec<u8>], nodes: &mut Vec<Node>) {
+    let archive = &buffers[0];
     let base = archive.as_ptr() as usize;
     for entry in cpio_reader::iter_files(archive) {
         let file = entry.file();
         let off = file.as_ptr() as usize - base;
         insert(
+            buffers,
             nodes,
             entry.name(),
             file_kind(entry.mode().bits()),
@@ -368,7 +417,7 @@ impl<S: BlockSource> FoldFrontend<S> for Cpio<S> {
             let mut budget = checked_full_read_len(MAX_BOOT_FILE_BYTES)?;
             insert_chain(&mut buffers, &mut nodes, 0, &mut budget)?;
         } else {
-            insert_single(&buffers[0], &mut nodes);
+            insert_single(&buffers, &mut nodes);
         }
         Ok(Cpio {
             buffers,

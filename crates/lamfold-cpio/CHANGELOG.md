@@ -11,8 +11,14 @@ All notable changes to lamfold-cpio are documented here. The format is based on
 - A `..` in a record name is the parent directory, stopping at the root, as when
   the kernel unpacks the archive. It was stored as a directory entry named
   `..`. A record whose name has `..` after a non-directory, or ends in `..`, is
-  skipped. A symlink in the middle of a record name isn't followed, so `..`
-  after one skips the record too, where the kernel would follow the link.
+  skipped.
+- Behavior change: A symlink in the middle of a record name is followed, as when
+  the kernel unpacks the archive, so `bin/sh` with `bin -> usr/bin` is
+  `usr/bin/sh`. It was stored under the link, where no path reached it. A record
+  is skipped when its name leads through a link to something that isn't an
+  existing directory, or through more than 40 links, and when a name goes
+  through a non-directory. A directory record replaces a symlink or file at the
+  same path.
 
 ## [0.1.2] - 2026-10-15
 
