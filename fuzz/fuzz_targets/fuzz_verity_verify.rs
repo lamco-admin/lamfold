@@ -9,11 +9,12 @@
 //! The first two bytes are the `block_log` and the salt length (its top bit
 //! picks SHA-512), the next two
 //! are the file length, then come the salt and the file. Whatever follows is
-//! offered to the verifier as a block, at every block-aligned offset.
+//! offered to the verifier as a block, at every block-aligned offset, and to
+//! `over` as the digest it's told to trust.
 
 #![no_main]
 
-use lamfold::{fsverity_digest, HashAlgorithm, MerkleVerifier, Verifier};
+use lamfold::{fsverity_digest, HashAlgorithm, MerkleVerifier, Verifier, VerityDigest};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -34,10 +35,25 @@ fuzz_target!(|data: &[u8]| {
     }
     let (salt, rest) = rest.split_at(salt_len);
     let (file, block) = rest.split_at(file_len);
-    let _ = fsverity_digest(file, algorithm, block_log, salt);
-    let Ok(verifier) = MerkleVerifier::over(file, algorithm, block_log, salt) else {
+    let digest = fsverity_digest(file, algorithm, block_log, salt);
+    // A digest from the input builds a verifier only when it's the file's own.
+    let claimed = block
+        .get(..algorithm.digest_len())
+        .and_then(|bytes| VerityDigest::new(algorithm, bytes));
+    if let Some(claimed) = claimed {
+        let built = MerkleVerifier::over(file, algorithm, block_log, salt, claimed).is_ok();
+        assert_eq!(built, digest.as_ref().is_ok_and(|real| *real == claimed));
+    }
+    let Ok(digest) = digest else {
         return;
     };
+    let verifier = MerkleVerifier::over(file, algorithm, block_log, salt, digest).unwrap();
+    // One changed byte and the digest no longer covers the file.
+    if let Some(at) = file.len().checked_sub(1) {
+        let mut tampered = file.to_vec();
+        tampered[at / 2] ^= 1;
+        assert!(MerkleVerifier::over(&tampered, algorithm, block_log, salt, digest).is_err());
+    }
     let block_size = verifier.block_size() as u64;
     for offset in [0, block_size, 2 * block_size, 1, u64::MAX] {
         let _ = verifier.verify_block(0, offset, block);

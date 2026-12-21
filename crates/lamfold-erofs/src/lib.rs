@@ -8,8 +8,8 @@
 //!
 //! Reads over a lamfold [`lamfold::BlockSource`] and implements
 //! [`lamfold::FoldFrontend`]; with a [`lamfold::MerkleVerifier`] in the
-//! [`lamfold::SubstrateCtx`] the read path verifies every data block against the
-//! trusted leaf layer and refuses tampered media.
+//! [`lamfold::SubstrateCtx`] the read path verifies every data block of one file,
+//! whose trusted digest built the verifier, and refuses tampered media.
 //!
 //! Scope: superblock, compact and extended inodes, `FLAT_PLAIN`, `FLAT_INLINE`
 //! and chunk-based data, directories, symlinks, and compressed files (full and

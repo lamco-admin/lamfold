@@ -112,12 +112,13 @@ The `lz4` codec is on by default; enable `deflate`, `zstd` and `lzma` as needed.
 ## The shepherd (integrity)
 
 The `verity` feature (on by default) pulls `lamfold/verify`, the substrate's
-native fs-verity SHA-256 Merkle (RustCrypto `sha2`). `lamfold::fsverity_digest_sha256`
+native fs-verity SHA-256 Merkle (RustCrypto `sha2`). `lamfold::fsverity_digest`
 reproduces the exact measurement of the `fsverity` userspace tool — the digest
 composefs/bootc sign — and `lamfold::MerkleVerifier` implements the substrate
-`Verifier` seam so any frontend's reads can be trust-gated. Put one in the
-`SubstrateCtx` and tampered media fails the read; use `NoVerifier` for unverified
-media.
+`Verifier` seam so any frontend's reads can be trust-gated. Build one with the
+content and the digest you trust, from a signed source and never from the media
+being checked, and put it in the `SubstrateCtx`: Tampered media then fails the
+read. Use `NoVerifier` for unverified media.
 
 ## Clean-room posture
 

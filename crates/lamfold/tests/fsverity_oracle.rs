@@ -121,12 +121,10 @@ fn the_verifier_agrees_with_the_digest_and_catches_a_flipped_bit() {
         for (kind, block_log) in [("three", 10u8), ("large", 12), ("sparse", 16)] {
             let bs = 1usize << block_log;
             let data = pattern(kind, bs);
-            let v = MerkleVerifier::over(&data, algorithm, block_log, b"salt").unwrap();
+            let digest = fsverity_digest(&data, algorithm, block_log, b"salt").unwrap();
+            let v = MerkleVerifier::over(&data, algorithm, block_log, b"salt", digest).unwrap();
             assert_eq!(v.algorithm(), algorithm);
-            assert_eq!(
-                v.measurement(),
-                fsverity_digest(&data, algorithm, block_log, b"salt").unwrap()
-            );
+            assert_eq!(v.measurement(), digest);
             for (i, block) in data.chunks(bs).enumerate() {
                 let offset = (i * bs) as u64;
                 v.verify_block(0, offset, block).unwrap();

@@ -11,8 +11,8 @@
 mod fixture;
 
 use lamfold::{
-    FoldError, FoldFrontend, HashAlgorithm, MerkleVerifier, SliceSource, SubstrateCtx,
-    DEFAULT_BLOCK_LOG,
+    fsverity_digest, FoldError, FoldFrontend, HashAlgorithm, MerkleVerifier, SliceSource,
+    SubstrateCtx, DEFAULT_BLOCK_LOG,
 };
 use lamfold_erofs::Erofs;
 
@@ -27,10 +27,17 @@ fn big_content() -> Vec<u8> {
 #[test]
 fn shepherd_passes_genuine_and_refuses_tampered() {
     let genuine = big_content();
-    // The trusted reference: leaf hashes + fs-verity measurement over the
-    // genuine content. The measurement is the signable trust anchor.
-    let verifier =
-        MerkleVerifier::over(&genuine, HashAlgorithm::Sha256, DEFAULT_BLOCK_LOG, b"").unwrap();
+    // In a boot chain the digest comes from a signed source, never from the
+    // image it checks; here it's computed from content the test made itself.
+    let trusted = fsverity_digest(&genuine, HashAlgorithm::Sha256, DEFAULT_BLOCK_LOG, b"").unwrap();
+    let verifier = MerkleVerifier::over(
+        &genuine,
+        HashAlgorithm::Sha256,
+        DEFAULT_BLOCK_LOG,
+        b"",
+        trusted,
+    )
+    .unwrap();
     assert_ne!(verifier.measurement().as_bytes(), [0u8; 32]);
 
     // Genuine image: every one of big.dat's 74 blocks verifies as it is read.

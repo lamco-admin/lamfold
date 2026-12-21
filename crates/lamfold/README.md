@@ -161,8 +161,11 @@ panic or a silently cut block. `lz4_block_with_dict_into` and
 
 - `fsverity_digest(data, HashAlgorithm::Sha256 | Sha512, block_log, salt)` is the
   fs-verity file digest, the same bytes `fsverity digest` prints. `MerkleVerifier`
-  checks blocks of one trusted file as a frontend reads them. Block sizes are
-  1 KiB to 64 KiB.
+  checks blocks of one file as a frontend reads them. `MerkleVerifier::over`
+  takes the content and the digest **you** trust, and refuses content that
+  doesn't have that digest. The digest is the whole of the trust: Take it from a
+  signed kernel command line, a signed manifest or your own signed binary, never
+  from the same disk as the content. Block sizes are 1 KiB to 64 KiB.
 - `DmVeritySource::open(data, hash, params, root)` is a `BlockSource` over the
   data of a dm-verity device. Every read is checked against the hash tree on
   `hash`, up to `root`, the root hash **you** supply and trust. Parameters come

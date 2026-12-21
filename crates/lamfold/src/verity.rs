@@ -15,9 +15,10 @@
 //!   `fsverity digest` (validated against the real tool as an oracle, for both
 //!   algorithms and every block size). This is the trust anchor composefs/bootc
 //!   sign.
-//! * [`MerkleVerifier`] — a [`Verifier`] built over trusted content; its
-//!   [`Verifier::verify_block`] checks each materialised data block against the
-//!   trusted leaf layer as a frontend reads, refusing tampered media.
+//! * [`MerkleVerifier`] — a [`Verifier`] built over content that matches a
+//!   digest the caller trusts; its [`Verifier::verify_block`] checks each
+//!   materialised data block against that content's leaf layer as a frontend
+//!   reads, refusing tampered media.
 //!
 //! The fs-verity Merkle algorithm is the published format (kernel
 //! `Documentation/filesystems/fsverity.rst`, "File digest computation"), not GPL
@@ -167,11 +168,12 @@ fn merkle_root(
     hash_block(algorithm, salt_prefix, &level, bs)
 }
 
-/// A [`Verifier`] over a single trusted file's content (the dm-verity/composefs
-/// block-level model). Holds the trusted leaf-hash layer, the file's length and
-/// the fs-verity measurement; [`Verifier::verify_block`] recomputes each block's
-/// hash as it is read and refuses any mismatch, so tampered media fails the read
-/// instead of being trusted.
+/// A [`Verifier`] over a single file's content (the dm-verity/composefs
+/// block-level model). Holds the leaf-hash layer of content that matched a
+/// trusted digest, the file's length and the fs-verity measurement;
+/// [`Verifier::verify_block`] recomputes each block's hash as it is read and
+/// refuses any mismatch, so tampered media fails the read instead of being
+/// trusted.
 ///
 /// The verifier is for one file: The `node` a frontend passes to `verify_block`
 /// is ignored, so a shared verifier checks every node against this file's
@@ -187,12 +189,31 @@ pub struct MerkleVerifier {
 }
 
 impl MerkleVerifier {
-    /// Build a verifier over `data` (the genuine content) with the given hash
-    /// algorithm, block size and salt. The leaf hashes become the trusted
-    /// reference; the fs-verity measurement is the signable trust anchor.
+    /// Build a verifier over `data`, if its fs-verity measurement under
+    /// `algorithm`, `block_log` and `salt` is `trusted`. Anything else is
+    /// [`FoldError::VerifyFailed`] (`"fs-verity measurement mismatch"`), so
+    /// content that was never genuine can't become the reference.
     /// `block_log` and `salt` are bounded as for [`fsverity_digest`].
-    pub fn over(data: &[u8], algorithm: HashAlgorithm, block_log: u8, salt: &[u8]) -> Result<Self> {
+    ///
+    /// `trusted` is the whole of the trust. It has to come from somewhere an
+    /// attacker who can write the medium can't: A signed kernel command line, a
+    /// signed manifest or image whose signature the caller has checked, or a
+    /// constant in the caller's own signed binary. A digest read from the same
+    /// disk as `data` anchors nothing, since whoever changes one changes both.
+    /// [`VerityDigest::from_hex`] parses the form `fsverity digest` prints.
+    pub fn over(
+        data: &[u8],
+        algorithm: HashAlgorithm,
+        block_log: u8,
+        salt: &[u8],
+        trusted: VerityDigest,
+    ) -> Result<Self> {
         let block_size = checked_params(block_log, salt)?;
+        let measurement = fsverity_digest(data, algorithm, block_log, salt)?;
+        // Equality of two digests takes the same time whatever their bytes are.
+        if measurement != trusted {
+            return Err(FoldError::VerifyFailed("fs-verity measurement mismatch"));
+        }
         let salt_prefix = padded_salt(algorithm, salt);
         let leaves = hash_level(algorithm, &salt_prefix, data, block_size);
         Ok(Self {
@@ -201,11 +222,12 @@ impl MerkleVerifier {
             salt_prefix,
             leaves,
             file_len: data.len() as u64,
-            measurement: fsverity_digest(data, algorithm, block_log, salt)?,
+            measurement,
         })
     }
 
-    /// The fs-verity measurement (the trust anchor a signer would attest).
+    /// The fs-verity measurement, equal to the digest the verifier was built
+    /// with.
     pub fn measurement(&self) -> VerityDigest {
         self.measurement
     }
@@ -300,12 +322,10 @@ mod tests {
     #[test]
     fn verifier_accepts_good_blocks_and_rejects_tampered() {
         let data = ramp(4097); // two blocks: a full block + a 1-byte tail
-        let v = MerkleVerifier::over(&data, HashAlgorithm::Sha256, DEFAULT_BLOCK_LOG, b"").unwrap();
-        // The measurement equals the standalone digest.
-        assert_eq!(
-            v.measurement(),
-            fsverity_digest(&data, HashAlgorithm::Sha256, DEFAULT_BLOCK_LOG, b"").unwrap()
-        );
+        let digest = fsverity_digest(&data, HashAlgorithm::Sha256, DEFAULT_BLOCK_LOG, b"").unwrap();
+        let v = MerkleVerifier::over(&data, HashAlgorithm::Sha256, DEFAULT_BLOCK_LOG, b"", digest)
+            .unwrap();
+        assert_eq!(v.measurement(), digest);
         // Genuine blocks verify.
         assert!(v.verify_block(7, 0, &data[..4096]).is_ok());
         assert!(v.verify_block(7, 4096, &data[4096..]).is_ok());

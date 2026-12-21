@@ -7,8 +7,8 @@
 #![cfg(feature = "verify")]
 
 use lamfold::{
-    fsverity_digest, FoldError, HashAlgorithm, MerkleVerifier, Verifier, DEFAULT_BLOCK_LOG,
-    MAX_BLOCK_LOG, MAX_SALT_LEN, MIN_BLOCK_LOG,
+    fsverity_digest, FoldError, HashAlgorithm, MerkleVerifier, Verifier, VerityDigest,
+    DEFAULT_BLOCK_LOG, MAX_BLOCK_LOG, MAX_SALT_LEN, MIN_BLOCK_LOG,
 };
 
 fn ramp(n: usize) -> Vec<u8> {
@@ -35,7 +35,7 @@ fn every_block_log_boundary_value() {
     for block_log in 0..=255u8 {
         let want_ok = (10..=16).contains(&block_log);
         let digest = fsverity_digest(&data, HashAlgorithm::Sha256, block_log, b"");
-        let verifier = MerkleVerifier::over(&data, HashAlgorithm::Sha256, block_log, b"");
+        let verifier = verifier_for(&data, block_log, b"");
         assert_eq!(digest.is_ok(), want_ok, "digest at block_log {block_log}");
         assert_eq!(
             verifier.is_ok(),
@@ -50,7 +50,7 @@ fn every_block_log_boundary_value() {
     // The values that used to hang, abort or panic.
     for block_log in [0u8, 1, 5, 6, 9, 17, 63, 64, 65, 255] {
         assert!(fsverity_digest(&[1u8; 100], HashAlgorithm::Sha256, block_log, b"").is_err());
-        assert!(MerkleVerifier::over(&[], HashAlgorithm::Sha256, block_log, b"").is_err());
+        assert!(verifier_for(&[], block_log, b"").is_err());
     }
 }
 
@@ -63,10 +63,7 @@ fn every_salt_length_boundary_value() {
             fsverity_digest(&data, HashAlgorithm::Sha256, 12, &salt).is_ok(),
             "salt {len}"
         );
-        assert!(
-            MerkleVerifier::over(&data, HashAlgorithm::Sha256, 12, &salt).is_ok(),
-            "salt {len}"
-        );
+        assert!(verifier_for(&data, 12, &salt).is_ok(), "salt {len}");
     }
     for len in [33, 64, 255, 256, 300] {
         let salt = vec![0xab; len];
@@ -74,15 +71,7 @@ fn every_salt_length_boundary_value() {
             is_unsupported(fsverity_digest(&data, HashAlgorithm::Sha256, 12, &salt)),
             "salt {len}"
         );
-        assert!(
-            is_unsupported(MerkleVerifier::over(
-                &data,
-                HashAlgorithm::Sha256,
-                12,
-                &salt
-            )),
-            "salt {len}"
-        );
+        assert!(is_unsupported(verifier_for(&data, 12, &salt)), "salt {len}");
     }
 }
 
@@ -145,7 +134,16 @@ fn matches_the_fsverity_tool_at_every_allowed_block_size() {
 }
 
 fn verifier(data: &[u8]) -> MerkleVerifier {
-    MerkleVerifier::over(data, HashAlgorithm::Sha256, 12, b"").unwrap()
+    verifier_for(data, 12, b"").unwrap()
+}
+
+/// A SHA-256 verifier over `data`, anchored to its own digest. Where the
+/// parameters are refused there's no digest, and they have to be refused before
+/// the one passed here is looked at.
+fn verifier_for(data: &[u8], block_log: u8, salt: &[u8]) -> Result<MerkleVerifier, FoldError> {
+    let digest = fsverity_digest(data, HashAlgorithm::Sha256, block_log, salt)
+        .unwrap_or_else(|_| VerityDigest::new(HashAlgorithm::Sha256, &[0; 32]).unwrap());
+    MerkleVerifier::over(data, HashAlgorithm::Sha256, block_log, salt, digest)
 }
 
 fn mismatch(r: Result<(), FoldError>) -> bool {
@@ -222,7 +220,7 @@ fn an_empty_block_is_never_valid_and_an_empty_file_has_no_blocks() {
 fn every_length_at_every_block_of_a_small_file_is_decided_by_the_rule() {
     // 2.5 blocks of 1 KiB: A block verifies only at its exact genuine length.
     let data = ramp(2560);
-    let v = MerkleVerifier::over(&data, HashAlgorithm::Sha256, 10, b"").unwrap();
+    let v = verifier_for(&data, 10, b"").unwrap();
     for (idx, want_len) in [(0usize, 1024usize), (1, 1024), (2, 512)] {
         let offset = (idx * 1024) as u64;
         for len in 0..=2048 {

@@ -9,6 +9,13 @@ crate keeps its own changelog.
 
 ### Breaking changes
 
+- `verify` feature: `MerkleVerifier::over` takes the trusted fs-verity digest as
+  a fifth argument, `over(data, algorithm, block_log, salt, trusted)`, and
+  returns `FoldError::VerifyFailed("fs-verity measurement mismatch")` when the
+  content doesn't have it. It took whatever bytes it was given as the reference,
+  so a verifier built from tampered media passed every tampered block. Pass a
+  `VerityDigest` from a signed source; one read from the same disk as the
+  content anchors nothing.
 - `SubstrateCtx` no longer has a `cache` field. Construct it with `verifier`
   alone. The cache was offered to nested formats as one to share, its keys were
   bare block numbers, so two formats that both keyed block 0 read each other's
@@ -32,8 +39,8 @@ crate keeps its own changelog.
   `#[non_exhaustive] HashAlgorithm { Sha256, Sha512 }`. The digest type is
   `VerityDigest` (the bytes, `as_bytes()`, and the algorithm that made it) in
   place of the `Sha256Digest` alias, which is removed, and
-  `MerkleVerifier::measurement` returns it. Pass `HashAlgorithm::Sha256` to get
-  the old behavior. `cargo semver-checks` reports the removed function
+  `MerkleVerifier::measurement` returns it. Pass `HashAlgorithm::Sha256` for
+  SHA-256 as before. `cargo semver-checks` reports the removed function
   (`function_missing`) and the changed parameter count of `over`
   (`method_parameter_count_changed`); it doesn't detect the removed alias or the
   changed return type of `measurement`.
