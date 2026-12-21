@@ -137,6 +137,7 @@ dependencies = [
  "miniz_oxide",
  "ruzstd",
  "sha2",
+ "zrip",
 ]
 
 [[package]]

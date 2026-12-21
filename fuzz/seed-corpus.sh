@@ -37,6 +37,8 @@ data = open(src, "rb").read()
 at = 0
 os.makedirs(os.path.join(out, "fuzz_zstd_differential"), exist_ok=True)
 os.makedirs(os.path.join(out, "fuzz_decode_into"), exist_ok=True)
+os.makedirs(os.path.join(out, "fuzz_zstd_frame_checks"), exist_ok=True)
+frames = {}
 while at < len(data):
     name_len = data[at]
     name = data[at + 1 : at + 1 + name_len].decode()
@@ -48,8 +50,19 @@ while at < len(data):
     if frame_len > 8192:
         continue
     open(os.path.join(out, "fuzz_zstd_differential", name), "wb").write(frame)
+    open(os.path.join(out, "fuzz_zstd_frame_checks", name), "wb").write(frame)
+    frames[name] = frame
     header = bytes([4]) + struct.pack("<H", min(plain_len, 65535)) + bytes([0])
     open(os.path.join(out, "fuzz_decode_into", name), "wb").write(header + frame)
+# The damaged frames the frame-check tests use, one file each.
+cases = os.path.join(os.path.dirname(src), "zstd-lenient-cases.txt")
+for n, line in enumerate(open(cases)):
+    cols = line.rstrip("\n").split("\t")
+    op = cols[1].split(" ")
+    if cols[0] in frames and op[0] == "flip":
+        bad = bytearray(frames[cols[0]])
+        bad[int(op[1])] ^= int(op[2])
+        open(os.path.join(out, "fuzz_zstd_frame_checks", "damaged-%d" % n), "wb").write(bytes(bad))
 PY
 
 # dm-verity: the superblock, the root hash and the hash image of each fixture

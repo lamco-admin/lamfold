@@ -122,3 +122,22 @@ name = "fuzz_dmverity"
 path = "fuzz_targets/fuzz_dmverity.rs"
 test = false
 doc = false
+
+# Host-only table of which corrupted zstd frames each decoder accepts (see
+# tools/zstd_leniency.rs), an example so `cargo fuzz list` doesn't take it for a
+# target. Run it with `cargo run --release --example zstd_leniency -- CORPUS`, and
+# add `--features zrip-backend` for lamfold's zrip build.
+[[bin]]
+name = "fuzz_zstd_frame_checks"
+path = "fuzz_targets/fuzz_zstd_frame_checks.rs"
+test = false
+doc = false
+
+[[example]]
+name = "zstd_leniency"
+path = "tools/zstd_leniency.rs"
+test = false
+doc = false
+
+[features]
+zrip-backend = ["lamfold/codec-zstd-zrip"]
