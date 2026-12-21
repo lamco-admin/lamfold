@@ -22,6 +22,7 @@ All notable changes to lamfold-squash are documented here. The format is based o
 - **A lookup walks the directory listing and reads nothing about the other
   entries.** A listing reads no child inode either: Each entry's kind comes from
   the listing.
+- Needs a lamfold with `decode_into_with_dict_limit`, which 0.1.5 doesn't have.
 - A node id is now made of the inode reference and the entry's type, and the
   root's id is no longer 0. Ids stay opaque and stable for a volume.
 
