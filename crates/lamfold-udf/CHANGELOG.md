@@ -18,6 +18,8 @@ All notable changes to lamfold-udf are documented here. The format is based on
 
 ### Changed
 
+- The `lamfold` substrate requirement moves with its next release, which
+  changes `SubstrateCtx`, and the minimum Rust version becomes 1.88.
 - A lookup compares names from the directory's data and reads only the File
   Entry that matches, where it read every sibling's.
 
@@ -31,8 +33,8 @@ All notable changes to lamfold-udf are documented here. The format is based on
 - A block address (a 32-bit partition start plus a 32-bit block number) that
   would wrap is refused. The five sites that added them (extent, file set, root
   ICB and directory entries) go through one checked helper.
-- Inline file data is read without trusting the size the File Entry records, so
-  inline bytes shorter than that size can't make a read slice past the end.
+- Inline file data is sliced with a checked range. No input that reached past
+  the end is known.
 - Partition maps weren't read, so every volume was taken to be physically
   addressed. On a sparable volume with a remapped packet that returned the old
   bytes of a file with no error. Only a single physical partition is opened

@@ -1,11 +1,10 @@
 # Copyright 2026 Lamco Development LLC — MIT OR Apache-2.0.
-# The UDF frontend (ECMA-167 / OSTA UDF 1.02 read) of the lamfold stack.
-# Clean-roomed from the free ECMA-167 + OSTA UDF specs; see NOTICE and
-# the lamfold design spec §4.
+# The UDF frontend (ECMA-167 / OSTA UDF read) of the lamfold stack.
+# Clean-roomed from the free ECMA-167 + OSTA UDF specs; see NOTICE.
 
 [package]
 name = "lamfold-udf"
-description = "no_std read-only UDF reader (ECMA-167, OSTA UDF 1.02 to 2.01), the lamfold optical-UDF frontend, from Lamco Development LLC"
+description = "no_std read-only UDF reader (ECMA-167, OSTA UDF) for single physical partitions, the lamfold optical-UDF frontend, from Lamco Development LLC"
 readme = "README.md"
 keywords = ["udf", "filesystem", "no_std", "optical", "uefi"]
 categories = ["filesystem", "no-std", "embedded"]

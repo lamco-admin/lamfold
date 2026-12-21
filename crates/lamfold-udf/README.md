@@ -6,11 +6,11 @@
 [![Website](https://img.shields.io/badge/website-lamco.ai-blue.svg)](https://lamco.ai/products/lamboot/)
 
 > The UDF frontend of the [`lamfold`](../lamfold) read-only media stack:
-> Clean-room UDF (ECMA-167 / OSTA UDF 1.02 to 2.01).
+> Clean-room UDF (ECMA-167 / OSTA UDF), for volumes with one physical partition.
 
 Reads over a `lamfold::BlockSource` and implements `lamfold::FoldFrontend`, so it
 composes through `dispatch_fs_over_source` and co-resides with `lamfold-iso` on
-UDF-Bridge optical media. Spec: `the lamfold design spec` §4.
+UDF Bridge optical media.
 
 - **Website:** [LamBoot](https://lamco.ai/products/lamboot/), the bootloader lamfold is written for
 - **Documentation:** [docs.rs/lamfold-udf](https://docs.rs/lamfold-udf) and the [LamBoot docs](https://lamco.ai/products/lamboot/docs/)
@@ -21,13 +21,18 @@ UDF-Bridge optical media. Spec: `the lamfold design spec` §4.
 
 | Capability | State |
 | ---------- | ----- |
-| Descriptor chain (AVDP, VDS, Partition and Logical Volume, File Set, root ICB) | Read |
-| File Entries (tag 261) and **Extended File Entries (tag 266, UDF 2.00 and later, mkudffs's default)** | Read (EFE from 0.1.1) |
-| File Identifier Descriptors; inline, short_ad and long_ad data; UCS-2 and Latin-1 names | Read |
-| Metadata, sparable and VAT partition maps (UDF 2.50 and later), extended_ad, allocation-extent continuation | Refused or not used |
+| Logical blocks of 512, 1024, 2048 and 4096 bytes; anchors at sector 256, N-256 and N | Read |
+| Main volume descriptor sequence, File Set, root ICB; descriptor tags verified | Read |
+| File Entries and Extended File Entries (UDF 2.00 and later) | Read |
+| Inline, short_ad and long_ad data, with allocation-extent continuation; sparse files | Read |
+| Names (Latin-1 and UTF-16) and symbolic links; lookup is case-sensitive | Read |
+| Sparable (CD-RW, DVD-RW), virtual (VAT, write-once) and metadata (UDF 2.50 and later) partitions; more than one partition; extended_ad | Refused as `Unsupported` |
+| Extended attributes, named streams, permissions, owners, times, volume label; the reserve descriptor sequence; multisession | Not read |
 
-Verified against real `mkudffs` images (UDF 1.02 and 2.01) populated by the
-kernel through a loop mount. Builds `no_std`; `#![forbid(unsafe_code)]`.
+Checked against `mkudffs` images (UDF 1.02 to 2.01, every block size) populated
+by the kernel through a loop mount, and against `genisoimage -udf` images.
+Windows install media haven't been checked against this version. Builds
+`no_std`; `#![forbid(unsafe_code)]`.
 
 ## Installation
 
@@ -46,7 +51,7 @@ Never read or copied; udftools only builds the fixtures.
 Issues and pull requests are welcome at
 [github.com/lamco-admin/lamfold](https://github.com/lamco-admin/lamfold). A
 change to the read path should come with a fixture built by a real tool
-(`mkudffs` and a loop mount, as `tests/fixtures/regenerate-udf201.sh` does).
+(`mkudffs` and a loop mount, as the scripts in `tests/fixtures` do).
 
 ## License
 

@@ -1,15 +1,15 @@
-//! UDF 1.02 to 2.01 reader (ECMA-167 / OSTA UDF), clean-roomed from the free
-//! specs.
+//! UDF reader (ECMA-167 / OSTA UDF), clean-roomed from the free specs.
 //!
-//! Descriptor chain: Anchor VD Pointer (sector 256) → Main Volume Descriptor
-//! Sequence (Partition Descriptor → partition start; Logical Volume Descriptor →
-//! block size + the File Set Descriptor long_ad) → File Set Descriptor → root
-//! ICB. Inodes are File Entries (tag 261), or Extended File Entries (tag 266)
-//! from UDF 2.00 on; directory entries are File Identifier
-//! Descriptors; file/dir data is inline, short_ad, or long_ad.
+//! Descriptor chain: Anchor VD Pointer → Main Volume Descriptor Sequence
+//! (Partition Descriptor → partition start; Logical Volume Descriptor → block
+//! size, partition map and the File Set Descriptor long_ad) → File Set
+//! Descriptor → root ICB. Inodes are File Entries (tag 261), or Extended File
+//! Entries (tag 266) from UDF 2.00 on; directory entries are File Identifier
+//! Descriptors; file and directory data is inline, short_ad or long_ad.
 //!
-//! No `unsafe`: every on-disk field is read through bounds-checked little-endian
-//! helpers; every allocation goes through the substrate read cap.
+//! No `unsafe`: Every on-disk field is read through bounds-checked
+//! little-endian helpers, descriptor tags are verified before use, and buffers
+//! sized by the image are capped and allocated fallibly.
 
 use alloc::collections::BTreeMap;
 use alloc::rc::Rc;
