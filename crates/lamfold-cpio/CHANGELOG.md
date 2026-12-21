@@ -4,6 +4,16 @@ All notable changes to lamfold-cpio are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- A `..` in a record name is the parent directory, stopping at the root, as when
+  the kernel unpacks the archive. It was stored as a directory entry named
+  `..`. A record whose name has `..` after a non-directory, or ends in `..`, is
+  skipped. A symlink in the middle of a record name isn't followed, so `..`
+  after one skips the record too, where the kernel would follow the link.
+
 ## [0.1.2] - 2026-10-15
 
 ### Added
