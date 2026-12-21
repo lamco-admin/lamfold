@@ -12,8 +12,8 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use lamfold::{
-    read_path, BlockCache, DirEntry, FileKind, FoldError, FoldFrontend, Metadata, NoVerifier,
-    NodeId, Result, SliceSource, SubstrateCtx, MAX_BOOT_FILE_BYTES,
+    read_path, DirEntry, FileKind, FoldError, FoldFrontend, Metadata, NoVerifier, NodeId, Result,
+    SliceSource, SubstrateCtx, MAX_BOOT_FILE_BYTES,
 };
 
 struct CountingAllocator;
@@ -112,10 +112,8 @@ fn read(claimed: u64, real: u64, fail_after_real: bool) -> (Result<Vec<u8>>, usi
         real,
         fail_after_real,
     };
-    let mut cache = BlockCache::new(0);
     let verifier = NoVerifier;
     let mut cx = SubstrateCtx {
-        cache: &mut cache,
         verifier: &verifier,
     };
     let out = read_path(&mut fs, &mut cx, "/f");

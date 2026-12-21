@@ -6,7 +6,7 @@
 //!   /big.dat       byte[i] = i % 256     (300000 B, uncompressed contiguous)
 //!   /link.txt   → readme.txt             (symlink)
 
-use lamfold::{BlockCache, FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold::{FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_romfs::Romfs;
 
 const IMG: &[u8] = include_bytes!("fixtures/romfs.img");
@@ -26,12 +26,8 @@ fn probe_rejects_non_romfs() {
 
 #[test]
 fn walks_tree_reads_files_and_symlink() {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
 
     let mut fs = Romfs::open(SliceSource::new(IMG), &mut cx).unwrap();
     let root = fs.root();

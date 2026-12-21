@@ -6,7 +6,7 @@
 
 #![cfg(feature = "zisofs")]
 
-use lamfold::{BlockCache, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold::{FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_iso::Iso9660;
 
 const ZI: &[u8] = include_bytes!("fixtures/zisofs.iso");
@@ -22,12 +22,8 @@ fn zisofs_transparent_decompression() {
     let expected = payload();
     assert_eq!(expected.len(), 164000);
 
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     let mut fs = Iso9660::open(SliceSource::new(ZI), &mut cx).unwrap();
     let root = fs.root();
 

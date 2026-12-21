@@ -2,19 +2,15 @@
 //! populated by the kernel, whose File Entries are all Extended File Entries
 //! (tag 266). lamfold-udf 0.1.0 refused them as unsupported.
 
-use lamfold::{BlockCache, FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold::{FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_udf::Udf;
 
 const IMG: &[u8] = include_bytes!("fixtures/udf201.img");
 
 #[test]
 fn extended_file_entries_read() {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     let mut fs = Udf::open(SliceSource::new(IMG), &mut cx).unwrap();
     let root = fs.root();
     let mut names: Vec<_> = fs

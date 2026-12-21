@@ -13,18 +13,14 @@ mod fixture;
 mod image_builder;
 
 use image_builder::{lcluster_entry, Builder};
-use lamfold::{read_path, BlockCache, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold::{read_path, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 
 const HOLE: u16 = 1 << 14;
 
 fn with_cx<R>(f: impl FnOnce(&mut SubstrateCtx<'_>) -> R) -> R {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     f(&mut cx)
 }
 

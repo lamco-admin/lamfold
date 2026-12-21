@@ -2,19 +2,15 @@
 //! sub/c.txt are type-0 headers naming a.txt's header. lamfold-romfs 0.1.0
 //! listed them as `Other` with no data.
 
-use lamfold::{BlockCache, FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold::{FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_romfs::Romfs;
 
 const IMG: &[u8] = include_bytes!("fixtures/hardlinks.img");
 
 #[test]
 fn every_hard_link_reads_its_target() {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     let mut fs = Romfs::open(SliceSource::new(IMG), &mut cx).unwrap();
     let root = fs.root();
     let sub = fs.lookup(root, "sub", &mut cx).unwrap().unwrap();

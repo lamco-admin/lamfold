@@ -6,7 +6,7 @@
 //!   /big.dat       byte[i] = i % 256     (300000 B → 74 per-page zlib blocks)
 //!   /link.txt   → readme.txt             (symlink, zlib-stored target)
 
-use lamfold::{BlockCache, FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold::{FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_cramfs::Cramfs;
 
 const IMG: &[u8] = include_bytes!("fixtures/cramfs.img");
@@ -26,12 +26,8 @@ fn probe_rejects_non_cramfs() {
 
 #[test]
 fn walks_tree_reads_paged_files_and_symlink() {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
 
     let mut fs = Cramfs::open(SliceSource::new(IMG), &mut cx).unwrap();
     let root = fs.root();

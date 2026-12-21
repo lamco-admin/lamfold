@@ -3,8 +3,8 @@
 //! 4 GiB or more is. lamfold-iso 0.1.1 saw only the first record's extent.
 
 use lamfold::{
-    BlockCache, BlockSource, FileKind, FoldError, FoldFrontend, NoVerifier, NodeId, Result,
-    SliceSource, SubstrateCtx,
+    BlockSource, FileKind, FoldError, FoldFrontend, NoVerifier, NodeId, Result, SliceSource,
+    SubstrateCtx,
 };
 use lamfold_iso::Iso9660;
 
@@ -51,12 +51,8 @@ fn lookup<S: BlockSource>(fs: &mut Iso9660<S>, cx: &mut SubstrateCtx<'_>, name: 
 
 #[test]
 fn a_multi_extent_file_is_one_file() {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     let mut fs = Iso9660::open(SliceSource::new(ISO), &mut cx).unwrap();
     let root = fs.root();
     let names: Vec<_> = fs
@@ -92,12 +88,8 @@ fn a_multi_extent_file_is_one_file() {
 /// Extents adding up past 4 GiB: The size and offsets need 64 bits.
 #[test]
 fn a_file_over_4_gib_reads_its_last_extent() {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     let src = ZeroTail {
         img: HUGE,
         len: 16 << 30,

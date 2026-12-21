@@ -11,7 +11,8 @@
 //! * `stream` — whole-stream decoding for data of unknown size, such as a
 //!   compressed initramfs member ([`decode_stream`], [`StreamCodec`]).
 //! * [`BlockCache`] — an immutable decompressed-block LRU (read-only ⇒ no
-//!   invalidation).
+//!   invalidation), for a frontend or host that wants one. One per volume: The
+//!   keys are whatever numbers its owner picks.
 //! * `read_cap` — bounded-allocation hardening (no OOM on a hostile size;
 //!   [`checked_full_read_len`], [`checked_block_len`]).
 //! * [`FoldFrontend`] — the trait the flock implements; [`Verifier`] — the

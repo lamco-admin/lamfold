@@ -9,9 +9,7 @@
 #[path = "support/fixture.rs"]
 mod fixture;
 
-use lamfold::{
-    read_path, BlockCache, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx,
-};
+use lamfold::{read_path, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 use sha2::{Digest, Sha256};
 
@@ -20,12 +18,8 @@ const LARGE: &str = include_str!("fixtures/blocks-large.sha256");
 
 fn check_every_file(img: &'static [u8], manifest: &str, blkszbits: u8) {
     assert_eq!(img[1024 + 12], blkszbits, "fixture block size");
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     let mut fs = Erofs::open(SliceSource::new(img), &mut cx).unwrap();
     let mut failures = Vec::new();
     for line in manifest.lines() {
@@ -110,12 +104,8 @@ fn block_sizes_outside_what_is_tested_are_refused() {
     let open_with = |bits: u8| {
         let mut img = base.to_vec();
         img[1024 + 12] = bits;
-        let mut cache = BlockCache::new(0);
         let nov = NoVerifier;
-        let mut cx = SubstrateCtx {
-            cache: &mut cache,
-            verifier: &nov,
-        };
+        let mut cx = SubstrateCtx { verifier: &nov };
         Erofs::open(SliceSource::new(&img), &mut cx).map(|_| ())
     };
     assert!(matches!(open_with(8), Err(FoldError::Corrupt(_))));

@@ -3,9 +3,7 @@
 //! lamfold-cpio 0.1.0 stopped at the first archive's trailer and read hard
 //! links as empty files; 0.1.1 refused every compressed main archive.
 
-use lamfold::{
-    BlockCache, FileKind, FoldError, FoldFrontend, NoVerifier, NodeId, SliceSource, SubstrateCtx,
-};
+use lamfold::{FileKind, FoldError, FoldFrontend, NoVerifier, NodeId, SliceSource, SubstrateCtx};
 use lamfold_cpio::Cpio;
 
 const PLAIN: &[u8] = include_bytes!("fixtures/chain_plain.cpio");
@@ -31,12 +29,8 @@ fn with_fs<T>(
     img: &'static [u8],
     f: impl FnOnce(&mut Cpio<SliceSource<'static>>, &mut SubstrateCtx<'_>) -> T,
 ) -> T {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     let mut fs = Cpio::open(SliceSource::new(img), &mut cx).unwrap();
     f(&mut fs, &mut cx)
 }
@@ -126,12 +120,8 @@ fn compressed_main_archives_read() {
 }
 
 fn open_err(img: &'static [u8]) -> FoldError {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     match Cpio::open(SliceSource::new(img), &mut cx) {
         Err(e) => e,
         Ok(_) => panic!("opened"),
@@ -168,12 +158,8 @@ fn a_bad_crc_is_corrupt() {
         .expect("init data");
     img[at] ^= 0x20;
     let img: &'static [u8] = Box::leak(img.into_boxed_slice());
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     assert!(matches!(
         Cpio::open(SliceSource::new(img), &mut cx),
         Err(FoldError::Corrupt(_))

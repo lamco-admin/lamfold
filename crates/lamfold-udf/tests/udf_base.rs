@@ -6,7 +6,7 @@
 //!   /sub/inner.txt "udf nested file\n"        (16 bytes, inline)
 //!   /big.dat       byte[i] = i % 256          (5000 bytes, long_ad extent)
 
-use lamfold::{BlockCache, FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold::{FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_udf::Udf;
 
 const IMG: &[u8] = include_bytes!("fixtures/udf102.img");
@@ -26,12 +26,8 @@ fn probe_rejects_non_udf() {
 
 #[test]
 fn walks_tree_and_reads_inline_and_extent_files() {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
 
     let mut fs = Udf::open(SliceSource::new(IMG), &mut cx).unwrap();
     let root = fs.root();

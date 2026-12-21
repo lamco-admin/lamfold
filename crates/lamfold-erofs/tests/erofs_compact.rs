@@ -17,7 +17,7 @@
 #[path = "support/fixture.rs"]
 mod fixture;
 
-use lamfold::{BlockCache, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold::{FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 
 #[cfg(any(
@@ -47,12 +47,8 @@ fn decode_whole(img: &'static [u8]) {
     feature = "lzma"
 ))]
 fn decode_against(img: &'static [u8], payload: &[u8]) {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     let mut fs = Erofs::open(SliceSource::new(img), &mut cx).unwrap();
     let root = fs.root();
     let file = fs.lookup(root, "payload.bin", &mut cx).unwrap().unwrap();
@@ -154,12 +150,8 @@ fn hostile_compact_image_never_panics() {
     let base: &[u8] = fixture!("comp_lz4.erofs");
 
     let probe = |img: &[u8]| {
-        let mut cache = BlockCache::new(0);
         let nov = NoVerifier;
-        let mut cx = SubstrateCtx {
-            cache: &mut cache,
-            verifier: &nov,
-        };
+        let mut cx = SubstrateCtx { verifier: &nov };
         if let Ok(mut fs) = Erofs::open(SliceSource::new(img), &mut cx) {
             let root = fs.root();
             if let Ok(Some(file)) = fs.lookup(root, "payload.bin", &mut cx) {

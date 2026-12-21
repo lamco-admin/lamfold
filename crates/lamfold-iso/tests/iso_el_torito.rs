@@ -5,19 +5,15 @@
 //! "boot image" (`efiboot.img`, content "LAMFOLD-EFI-BOOT-IMAGE…") at LBA 34,
 //! load-size 4 (×512 = 2048 bytes).
 
-use lamfold::{BlockCache, BlockSource, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold::{BlockSource, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_iso::{Iso9660, UefiImage};
 
 const ET: &[u8] = include_bytes!("fixtures/et.iso");
 
 #[test]
 fn locates_uefi_boot_image_and_reads_it() {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
 
     let mut fs = Iso9660::open(SliceSource::new(ET), &mut cx).unwrap();
 
@@ -53,12 +49,8 @@ fn locates_uefi_boot_image_and_reads_it() {
 fn plain_iso_has_no_uefi_boot_image() {
     // The base (non-bootable) fixture must report no El Torito entry.
     const BASE: &[u8] = include_bytes!("fixtures/base.iso");
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     let mut fs = Iso9660::open(SliceSource::new(BASE), &mut cx).unwrap();
     assert!(fs.el_torito_uefi_image().unwrap().is_none());
 }

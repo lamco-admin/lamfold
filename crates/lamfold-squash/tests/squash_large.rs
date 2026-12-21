@@ -5,7 +5,7 @@
 //! The image is zstd-compressed, so the test needs the `zstd` feature.
 #![cfg(feature = "zstd")]
 
-use lamfold::{BlockCache, FoldFrontend, NoVerifier, NodeId, SliceSource, SubstrateCtx};
+use lamfold::{FoldFrontend, NoVerifier, NodeId, SliceSource, SubstrateCtx};
 use lamfold_squash::SquashFs;
 
 const IMG: &[u8] = include_bytes!("fixtures/large.sqfs");
@@ -16,12 +16,8 @@ fn multi(i: usize) -> u8 {
 }
 
 fn with_fs(f: impl FnOnce(&mut SquashFs<SliceSource<'static>>, &mut SubstrateCtx<'_>)) {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     let mut fs = SquashFs::open(SliceSource::new(IMG), &mut cx).unwrap();
     f(&mut fs, &mut cx);
 }

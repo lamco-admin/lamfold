@@ -16,6 +16,10 @@ struct Entry {
 
 /// A bounded LRU over decompressed blocks. A lookup, an insert and each
 /// eviction are O(log n) in the entry count.
+///
+/// The key is a bare number its owner picks, so use one cache for one format
+/// over one source: Two that share it and both key a block 0 get each other's
+/// bytes.
 pub struct BlockCache {
     entries: BTreeMap<u64, Entry>,
     /// The key of every entry by when it was last used, so the first is the one

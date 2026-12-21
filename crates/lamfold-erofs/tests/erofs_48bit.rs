@@ -22,9 +22,7 @@ use image_builder::{
     dump, lz4_literals, put, Builder, SparseSource, FLAT_PLAIN, INCOMPAT_48BIT, INCOMPAT_CHUNKED,
     S_IFREG,
 };
-use lamfold::{
-    read_path, BlockCache, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx,
-};
+use lamfold::{read_path, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 use sha2::{Digest, Sha256};
 
@@ -32,12 +30,8 @@ const FRAGMENTS: &str = include_str!("fixtures/fragments.sha256");
 const DEVICES: &str = include_str!("fixtures/devices.sha256");
 
 fn with_cx<R>(f: impl FnOnce(&mut SubstrateCtx<'_>) -> R) -> R {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     f(&mut cx)
 }
 

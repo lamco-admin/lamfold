@@ -7,13 +7,13 @@
 //!   /DIR1/INNER.TXT  26 bytes  "nested file contents here\n"
 //!   /DIR1/BIG.DAT    2500 bytes of 'A' (spans multiple 2048-byte sectors)
 
-use lamfold::{BlockCache, FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold::{FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_iso::Iso9660;
 
 const ISO: &[u8] = include_bytes!("fixtures/base.iso");
 
-fn ctx<'a>(cache: &'a mut BlockCache, verifier: &'a NoVerifier) -> SubstrateCtx<'a> {
-    SubstrateCtx { cache, verifier }
+fn ctx<'a>(verifier: &'a NoVerifier) -> SubstrateCtx<'a> {
+    SubstrateCtx { verifier }
 }
 
 #[test]
@@ -31,9 +31,8 @@ fn probe_rejects_non_iso() {
 
 #[test]
 fn walks_tree_and_reads_files() {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = ctx(&mut cache, &nov);
+    let mut cx = ctx(&nov);
 
     let mut fs = Iso9660::open(SliceSource::new(ISO), &mut cx).unwrap();
     let root = fs.root();

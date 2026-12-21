@@ -10,17 +10,13 @@
 //! codec for every compressed metadata + data block.
 
 #[cfg(feature = "gzip")]
-use lamfold::{BlockCache, FileKind, NoVerifier, SubstrateCtx};
+use lamfold::{FileKind, NoVerifier, SubstrateCtx};
 use lamfold::{FoldFrontend, SliceSource};
 use lamfold_squash::SquashFs;
 
 const IMG: &[u8] = include_bytes!("fixtures/gzip.sqfs");
 
 #[cfg(feature = "gzip")]
-fn ctx() -> (BlockCache, NoVerifier) {
-    (BlockCache::new(0), NoVerifier)
-}
-
 #[test]
 fn probe_accepts_squashfs() {
     let mut src = SliceSource::new(IMG);
@@ -37,11 +33,8 @@ fn probe_rejects_non_squashfs() {
 #[cfg(feature = "gzip")]
 #[test]
 fn walks_tree_and_reads_fragment_and_block_files() {
-    let (mut cache, nov) = ctx();
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let nov = NoVerifier;
+    let mut cx = SubstrateCtx { verifier: &nov };
 
     let mut fs = SquashFs::open(SliceSource::new(IMG), &mut cx).unwrap();
     let root = fs.root();

@@ -14,9 +14,7 @@ mod fixture;
 mod image_builder;
 
 use image_builder::{put, Builder, FLAT_PLAIN, INCOMPAT_48BIT, INCOMPAT_METABOX, S_IFDIR, S_IFREG};
-use lamfold::{
-    read_path, BlockCache, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx,
-};
+use lamfold::{read_path, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::{Erofs, ReadPolicy};
 use sha2::{Digest, Sha256};
 
@@ -25,12 +23,8 @@ const DEVICES: &str = include_str!("fixtures/devices.sha256");
 const BOX: u64 = 1 << 63;
 
 fn with_cx<R>(f: impl FnOnce(&mut SubstrateCtx<'_>) -> R) -> R {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     f(&mut cx)
 }
 

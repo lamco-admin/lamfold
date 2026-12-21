@@ -7,18 +7,14 @@
 #[path = "support/fixture.rs"]
 mod fixture;
 
-use lamfold::{BlockCache, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold::{FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 
 const SUPER: usize = 1024;
 
 fn open(img: &[u8]) -> Result<(), FoldError> {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     Erofs::open(SliceSource::new(img), &mut cx).map(|_| ())
 }
 

@@ -6,19 +6,15 @@
 //!   /link.txt   ->     readme.txt   (symlink)
 //!   /subdir/inner.txt  "inner rr file\n"
 
-use lamfold::{BlockCache, FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold::{FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_iso::Iso9660;
 
 const RR: &[u8] = include_bytes!("fixtures/rr.iso");
 
 #[test]
 fn rock_ridge_real_names_and_symlinks() {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
 
     let mut fs = Iso9660::open(SliceSource::new(RR), &mut cx).unwrap();
     let root = fs.root();

@@ -13,9 +13,7 @@ mod fixture;
 mod image_builder;
 
 use image_builder::{dump, Builder, DeviceSlot, INCOMPAT_CHUNKED, INCOMPAT_DEVICE_TABLE};
-use lamfold::{
-    read_path, BlockCache, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx,
-};
+use lamfold::{read_path, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::{Erofs, ReadPolicy};
 use sha2::{Digest, Sha256};
 
@@ -29,12 +27,8 @@ fn sha(data: &[u8]) -> String {
 }
 
 fn with_cx<R>(f: impl FnOnce(&mut SubstrateCtx<'_>) -> R) -> R {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     f(&mut cx)
 }
 

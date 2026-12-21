@@ -11,7 +11,7 @@
 mod fixture;
 
 use lamfold::{
-    BlockCache, FoldError, FoldFrontend, HashAlgorithm, MerkleVerifier, SliceSource, SubstrateCtx,
+    FoldError, FoldFrontend, HashAlgorithm, MerkleVerifier, SliceSource, SubstrateCtx,
     DEFAULT_BLOCK_LOG,
 };
 use lamfold_erofs::Erofs;
@@ -34,9 +34,7 @@ fn shepherd_passes_genuine_and_refuses_tampered() {
     assert_ne!(verifier.measurement().as_bytes(), [0u8; 32]);
 
     // Genuine image: every one of big.dat's 74 blocks verifies as it is read.
-    let mut cache = BlockCache::new(0);
     let mut cx = SubstrateCtx {
-        cache: &mut cache,
         verifier: &verifier,
     };
     let mut fs = Erofs::open(SliceSource::new(img()), &mut cx).unwrap();
@@ -51,9 +49,7 @@ fn shepherd_passes_genuine_and_refuses_tampered() {
     let mut tampered = img().to_vec();
     tampered[4096 + 100] ^= 0x01;
 
-    let mut cache2 = BlockCache::new(0);
     let mut cx2 = SubstrateCtx {
-        cache: &mut cache2,
         verifier: &verifier,
     };
     let mut fs2 = Erofs::open(SliceSource::new(&tampered), &mut cx2).unwrap();

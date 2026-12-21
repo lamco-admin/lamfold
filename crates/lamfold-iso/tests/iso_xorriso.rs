@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use lamfold::{BlockCache, FileKind, FoldFrontend, NoVerifier, NodeId, SliceSource, SubstrateCtx};
+use lamfold::{FileKind, FoldFrontend, NoVerifier, NodeId, SliceSource, SubstrateCtx};
 use lamfold_iso::{Iso9660, UefiImage};
 
 const RR: &[u8] = include_bytes!("fixtures/rr_links.iso");
@@ -15,12 +15,8 @@ fn with_fs<T>(
     img: &[u8],
     f: impl FnOnce(&mut Iso9660<SliceSource<'_>>, &mut SubstrateCtx<'_>) -> T,
 ) -> T {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     let mut fs = Iso9660::open(SliceSource::new(img), &mut cx).unwrap();
     f(&mut fs, &mut cx)
 }

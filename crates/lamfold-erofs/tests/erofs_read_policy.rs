@@ -7,9 +7,7 @@
 #[path = "support/fixture.rs"]
 mod fixture;
 
-use lamfold::{
-    read_path, BlockCache, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx,
-};
+use lamfold::{read_path, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::{AlgorithmSet, CompressionAlgorithm, Erofs, ReadPolicy};
 
 fn lz4_img() -> &'static [u8] {
@@ -24,12 +22,8 @@ fn mount(img: &'static [u8], policy: ReadPolicy) -> Erofs<SliceSource<'static>> 
 }
 
 fn read(fs: &mut Erofs<SliceSource<'static>>, path: &str) -> Result<Vec<u8>, FoldError> {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     read_path(fs, &mut cx, path)
 }
 
@@ -62,12 +56,8 @@ fn uncompressed_files_do_not_care() {
         plain_img(),
         ReadPolicy::default().with_allow_compressed(false),
     );
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     let root = fs.root();
     assert!(!fs.read_dir(root, &mut cx).unwrap().is_empty());
 }
@@ -108,12 +98,8 @@ fn tightening_the_policy_drops_what_was_decoded_under_the_old_one() {
 #[test]
 fn a_directory_listing_stops_at_the_entry_cap() {
     let mut fs = mount(plain_img(), ReadPolicy::default().with_max_dir_entries(1));
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     let root = fs.root();
     let r = fs.read_dir(root, &mut cx);
     assert!(

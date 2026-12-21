@@ -2,7 +2,7 @@
 //! read from the image. A hostile volume must be refused where the sum would
 //! wrap. Found by fuzzing: `partition_start + block` overflowed.
 
-use lamfold::{BlockCache, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold::{FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_udf::Udf;
 
 const IMG: &[u8] = include_bytes!("fixtures/udf102.img");
@@ -29,10 +29,8 @@ fn patch_descriptor(tag: u16, field: usize) -> Vec<u8> {
 }
 
 fn open_and_list_root(image: &[u8]) {
-    let mut cache = BlockCache::new(0);
     let verifier = NoVerifier;
     let mut cx = SubstrateCtx {
-        cache: &mut cache,
         verifier: &verifier,
     };
     if let Ok(mut fs) = Udf::open(SliceSource::new(image), &mut cx) {

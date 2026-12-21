@@ -273,17 +273,10 @@ mod tests {
         }
     }
 
-    fn ctx() -> (crate::BlockCache, crate::NoVerifier) {
-        (crate::BlockCache::new(0), crate::NoVerifier)
-    }
-
     #[test]
     fn resolves_plain_and_symlinks() {
-        let (mut cache, nov) = ctx();
-        let mut cx = SubstrateCtx {
-            cache: &mut cache,
-            verifier: &nov,
-        };
+        let nov = crate::NoVerifier;
+        let mut cx = SubstrateCtx { verifier: &nov };
         let mut fs = MockFs::build();
         assert_eq!(read_path(&mut fs, &mut cx, "/a/file").unwrap(), b"hello");
         assert_eq!(read_path(&mut fs, &mut cx, "a/file").unwrap(), b"hello"); // leading slash optional
@@ -299,11 +292,8 @@ mod tests {
 
     #[test]
     fn rejects_loops_dotdot_and_missing() {
-        let (mut cache, nov) = ctx();
-        let mut cx = SubstrateCtx {
-            cache: &mut cache,
-            verifier: &nov,
-        };
+        let nov = crate::NoVerifier;
+        let mut cx = SubstrateCtx { verifier: &nov };
         let mut fs = MockFs::build();
         assert!(matches!(
             read_path(&mut fs, &mut cx, "/loop"),

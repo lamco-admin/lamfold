@@ -5,19 +5,15 @@
 //!   /Joliet Long Name.txt           "joliet unicode long name file\n"
 //!   /Folder With Spaces/Inner File.txt  "inner joliet\n"
 
-use lamfold::{BlockCache, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold::{FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_iso::Iso9660;
 
 const JOL: &[u8] = include_bytes!("fixtures/joliet.iso");
 
 #[test]
 fn joliet_long_unicode_names() {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
 
     let mut fs = Iso9660::open(SliceSource::new(JOL), &mut cx).unwrap();
     let root = fs.root();

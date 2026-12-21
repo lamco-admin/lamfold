@@ -9,9 +9,7 @@ mod fixture;
 mod image_builder;
 
 use image_builder::{lcluster_entry, Builder};
-use lamfold::{
-    read_path, BlockCache, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx,
-};
+use lamfold::{read_path, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::{Erofs, ReadPolicy};
 
 fn strict() -> ReadPolicy {
@@ -69,12 +67,8 @@ fn off_it_leaves_the_long_tested_layouts_alone() {
 #[test]
 fn off_it_refuses_a_hole_pcluster_per_file() {
     let img = fixture!("hole_full.erofs");
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     let mut fs = open(img, strict()).unwrap();
     let r = read_path(&mut fs, &mut cx, "/f0.txt");
     assert!(
@@ -95,12 +89,8 @@ fn hand_built_hole_is_refused_off_and_read_on() {
     let root = b.directory(None, &[("f", f, 1)]);
     b.root_nid = root;
     let img = b.finish();
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     let mut fs = open(&img, ReadPolicy::default()).unwrap();
     assert_eq!(read_path(&mut fs, &mut cx, "/f").unwrap(), vec![0u8; 4096]);
     let mut fs = open(&img, strict()).unwrap();

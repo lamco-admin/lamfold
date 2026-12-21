@@ -9,6 +9,11 @@ crate keeps its own changelog.
 
 ### Breaking changes
 
+- `SubstrateCtx` no longer has a `cache` field. Construct it with `verifier`
+  alone. The cache was offered to nested formats as one to share, its keys were
+  bare block numbers, so two formats that both keyed block 0 read each other's
+  bytes, and no format crate ever read or wrote it. `BlockCache` stays public
+  for a frontend or host that wants its own.
 - `verify` feature: `fsverity_digest_sha256` and `MerkleVerifier::over` return
   `Result`, because they validate their parameters now (see Fixed), where they
   returned the digest and the verifier directly. `cargo semver-checks` doesn't

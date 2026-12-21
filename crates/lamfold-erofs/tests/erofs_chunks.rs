@@ -8,9 +8,7 @@
 #[path = "support/fixture.rs"]
 mod fixture;
 
-use lamfold::{
-    BlockCache, FileKind, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx,
-};
+use lamfold::{FileKind, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 
 /// File `i` of length `len`: "lamfold-erofs fixture <i> line <k>\n" lines.
@@ -28,12 +26,8 @@ fn payload(i: usize, len: usize) -> Vec<u8> {
 const SIZES: [usize; 3] = [20000, 9000, 100];
 
 fn read(img: &'static [u8], name: &str) -> Result<Vec<u8>, FoldError> {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     let mut fs = Erofs::open(SliceSource::new(img), &mut cx)?;
     let root = fs.root();
     let node = fs.lookup(root, name, &mut cx)?.expect(name);

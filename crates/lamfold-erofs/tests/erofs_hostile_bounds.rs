@@ -6,19 +6,15 @@
 #[path = "support/fixture.rs"]
 mod fixture;
 
-use lamfold::{BlockCache, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold::{FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 
 fn with_volume<R>(
     img: &'static [u8],
     f: impl FnOnce(&mut Erofs<SliceSource<'static>>, &mut SubstrateCtx<'_>) -> R,
 ) -> R {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     let mut fs = Erofs::open(SliceSource::new(img), &mut cx).unwrap();
     f(&mut fs, &mut cx)
 }

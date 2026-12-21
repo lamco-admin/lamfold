@@ -6,7 +6,7 @@
 //!   big.dat       byte[i] = i % 256     (300000 B)
 //!   link.txt   → readme.txt             (symlink)
 
-use lamfold::{BlockCache, FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold::{FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_cpio::Cpio;
 
 const ARCHIVE: &[u8] = include_bytes!("fixtures/initramfs.newc");
@@ -26,12 +26,8 @@ fn probe_rejects_non_cpio() {
 
 #[test]
 fn builds_tree_reads_files_and_symlink() {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
 
     let mut fs = Cpio::open(SliceSource::new(ARCHIVE), &mut cx).unwrap();
     let root = fs.root();

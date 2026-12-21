@@ -12,7 +12,7 @@
 #[path = "support/fixture.rs"]
 mod fixture;
 
-use lamfold::{read_path, BlockCache, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold::{read_path, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 use sha2::{Digest, Sha256};
 
@@ -32,12 +32,8 @@ fn le64(img: &[u8], at: usize) -> u64 {
 }
 
 fn check_every_file(img: &'static [u8], manifest: &str) {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     let mut fs = Erofs::open(SliceSource::new(img), &mut cx).unwrap();
     let mut failures = Vec::new();
     for line in manifest.lines() {
@@ -149,12 +145,8 @@ fn a_hostile_packed_inode_is_an_error_not_a_loop() {
     use lamfold::FoldError;
 
     let orig: &[u8] = fixture!("frag_lz4.erofs");
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     // A file whose tail is a fragment.
     let victim = {
         let mut fs = Erofs::open(SliceSource::new(orig), &mut cx).unwrap();

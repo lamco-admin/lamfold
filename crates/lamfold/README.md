@@ -25,7 +25,7 @@ structure it reads. Spec: `the lamfold design spec`.
 | Component | State |
 | --------- | ----- |
 | `read_cap` — bounded-allocation hardening (no OOM on hostile sizes) | ✅ done + tested |
-| `BlockCache` — immutable decompressed-block LRU | ✅ done + tested |
+| `BlockCache` — immutable decompressed-block LRU, one per volume, for a frontend or host that wants one | ✅ done + tested |
 | `codec` registry — **deflate (raw+zlib), lz4 (block), zstd, xz, lzo**, with a cap on the dictionary an xz or lzma stream may declare | ✅ all five wired + round-trip tested |
 | `stream`: `decode_stream` for a whole stream of unknown size (gzip, zstd, xz, legacy `.lzma`, LZ4 legacy frames), capped, reporting the input it used; `StreamCodec::sniff` | ✅ 0.1.5, used by `lamfold-cpio` for compressed initramfs members |
 | `BlockSource` / `SliceSource` — the byte source | ✅ done + tested |

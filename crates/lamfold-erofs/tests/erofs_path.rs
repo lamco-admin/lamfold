@@ -7,8 +7,8 @@
 mod fixture;
 
 use lamfold::{
-    metadata_path, read_dir_path, read_path, BlockCache, FileKind, FoldFrontend, NoVerifier,
-    SliceSource, SubstrateCtx,
+    metadata_path, read_dir_path, read_path, FileKind, FoldFrontend, NoVerifier, SliceSource,
+    SubstrateCtx,
 };
 use lamfold_erofs::Erofs;
 
@@ -18,12 +18,8 @@ fn img() -> &'static [u8] {
 
 #[test]
 fn reads_by_path_and_follows_symlink() {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     let mut fs = Erofs::open(SliceSource::new(img()), &mut cx).unwrap();
 
     assert_eq!(

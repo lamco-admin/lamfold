@@ -12,7 +12,7 @@
 
 use std::collections::{HashSet, VecDeque};
 
-use lamfold::{BlockCache, FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold::{FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 
 // A hostile image can describe an unbounded tree. The budget keeps one input
 // fast enough for the fuzzer without hiding anything: depth is not limited, so
@@ -21,10 +21,8 @@ const MAX_NODES: usize = 512;
 const MAX_READ_BYTES: usize = 64 * 1024;
 
 pub fn mount_and_walk<'a, F: FoldFrontend<SliceSource<'a>>>(image: &'a [u8]) {
-    let mut cache = BlockCache::new(1 << 20);
     let verifier = NoVerifier;
     let mut cx = SubstrateCtx {
-        cache: &mut cache,
         verifier: &verifier,
     };
 
@@ -118,10 +116,8 @@ pub fn erofs_read_results(
     ops: &[u8],
     policy: lamfold_erofs::ReadPolicy,
 ) -> Vec<ReadResult> {
-    let mut cache = BlockCache::new(0);
     let verifier = NoVerifier;
     let mut cx = SubstrateCtx {
-        cache: &mut cache,
         verifier: &verifier,
     };
     let Ok(mut fs) = lamfold_erofs::Erofs::open_with_policy(SliceSource::new(image), policy) else {
@@ -215,10 +211,8 @@ impl lamfold::BlockSource for FuzzSource<'_> {
 /// every extra device the volume lists (up to 64 MiB each, others stay missing),
 /// and run the read operations against it.
 fn erofs_results_at(source: &[u8], offset: u64, ops: &[u8]) -> Option<Vec<ReadResult>> {
-    let mut cache = BlockCache::new(0);
     let verifier = NoVerifier;
     let mut cx = SubstrateCtx {
-        cache: &mut cache,
         verifier: &verifier,
     };
     let mut fs = lamfold_erofs::Erofs::open_at(

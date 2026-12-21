@@ -2,16 +2,14 @@
 //! plus the value types the substrate hands across the L2↔L3 boundary.
 //!
 //! A frontend contains **only** on-disk structure parsing and traversal.
-//! Decompression ([`crate::codec`]), the immutable-block cache
-//! ([`crate::BlockCache`]), bounded parsing ([`crate::read_cap`]), and integrity
-//! verification ([`crate::Verifier`]) all come from the substrate, handed in via
-//! [`SubstrateCtx`]. This keeps the per-format code thin and the shared,
+//! Decompression ([`crate::codec`]), bounded parsing ([`crate::read_cap`]), and
+//! integrity verification ([`crate::Verifier`], handed in via [`SubstrateCtx`])
+//! come from the substrate. This keeps the per-format code thin and the shared,
 //! security-critical work in one audited place.
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::cache::BlockCache;
 use crate::error::Result;
 use crate::source::BlockSource;
 use crate::verify::Verifier;
@@ -44,12 +42,13 @@ pub struct DirEntry {
     pub kind: FileKind,
 }
 
-/// The shared substrate handed to a frontend on every call: the decompressed-
-/// block cache and the integrity verifier (the shepherd). Borrowed, never owned
-/// by the frontend, so one cache/verifier can serve nested frontends (a squashfs
-/// mounted over a file inside an iso).
+/// The shared substrate handed to a frontend on every call: The integrity
+/// verifier (the shepherd). Borrowed, never owned by the frontend.
+///
+/// There's no shared block cache here. A frontend that keeps decoded blocks
+/// holds its own, since a block number means something only to the format and
+/// volume that chose it.
 pub struct SubstrateCtx<'a> {
-    pub cache: &'a mut BlockCache,
     pub verifier: &'a dyn Verifier,
 }
 

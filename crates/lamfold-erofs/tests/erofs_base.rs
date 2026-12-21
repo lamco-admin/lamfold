@@ -10,7 +10,7 @@
 #[path = "support/fixture.rs"]
 mod fixture;
 
-use lamfold::{BlockCache, FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold::{FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 
 fn img() -> &'static [u8] {
@@ -32,12 +32,8 @@ fn probe_rejects_non_erofs() {
 
 #[test]
 fn walks_tree_inline_extent_and_symlink() {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
 
     let mut fs = Erofs::open(SliceSource::new(img()), &mut cx).unwrap();
     let root = fs.root();

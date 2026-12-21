@@ -12,7 +12,7 @@ mod fixture;
 mod counting_source;
 
 use counting_source::CountingSource;
-use lamfold::{BlockCache, FoldFrontend, NoVerifier, SubstrateCtx};
+use lamfold::{FoldFrontend, NoVerifier, SubstrateCtx};
 use lamfold_erofs::Erofs;
 
 fn full_index() -> &'static [u8] {
@@ -30,12 +30,8 @@ fn compact_payload() -> &'static [u8] {
 
 fn one_block_cost(img: &'static [u8], file: &str, payload: &[u8], off: usize) -> u64 {
     let (src, bytes) = CountingSource::new(img);
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     let mut fs = Erofs::open(src, &mut cx).unwrap();
     let root = fs.root();
     let node = fs.lookup(root, file, &mut cx).unwrap().unwrap();

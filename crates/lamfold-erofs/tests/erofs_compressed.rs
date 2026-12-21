@@ -16,7 +16,7 @@ mod fixture;
 
 #[cfg(feature = "lz4")]
 use lamfold::FileKind;
-use lamfold::{BlockCache, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold::{FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 
 fn img() -> &'static [u8] {
@@ -27,25 +27,18 @@ fn payload() -> &'static [u8] {
     fixture!("comp.payload")
 }
 
-fn open() -> (Erofs<SliceSource<'static>>, BlockCache, NoVerifier) {
-    let mut cache = BlockCache::new(0);
+fn open() -> (Erofs<SliceSource<'static>>, NoVerifier) {
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     let fs = Erofs::open(SliceSource::new(img()), &mut cx).unwrap();
-    (fs, cache, nov)
+    (fs, nov)
 }
 
 #[cfg(feature = "lz4")]
 #[test]
 fn full_decode_matches_source_byte_for_byte() {
-    let (mut fs, mut cache, nov) = open();
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let (mut fs, nov) = open();
+    let mut cx = SubstrateCtx { verifier: &nov };
     let root = fs.root();
 
     let names: Vec<String> = fs
@@ -74,11 +67,8 @@ fn full_decode_matches_source_byte_for_byte() {
 #[cfg(feature = "lz4")]
 #[test]
 fn partial_reads_straddling_pclusters_match() {
-    let (mut fs, mut cache, nov) = open();
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let (mut fs, nov) = open();
+    let mut cx = SubstrateCtx { verifier: &nov };
     let root = fs.root();
     let comp = fs.lookup(root, "comp.bin", &mut cx).unwrap().unwrap();
 
@@ -103,11 +93,8 @@ fn partial_reads_straddling_pclusters_match() {
 
 #[test]
 fn inline_sibling_still_reads() {
-    let (mut fs, mut cache, nov) = open();
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let (mut fs, nov) = open();
+    let mut cx = SubstrateCtx { verifier: &nov };
     let root = fs.root();
     let note = fs.lookup(root, "note.txt", &mut cx).unwrap().unwrap();
     let mut buf = vec![0u8; fs.metadata(note, &mut cx).unwrap().size as usize];

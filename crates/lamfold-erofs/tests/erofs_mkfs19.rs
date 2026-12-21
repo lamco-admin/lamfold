@@ -10,9 +10,7 @@
 #[path = "support/fixture.rs"]
 mod fixture;
 
-use lamfold::{
-    BlockCache, FileKind, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx,
-};
+use lamfold::{FileKind, FoldError, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 use sha2::{Digest, Sha256};
 
@@ -29,23 +27,15 @@ fn payload(i: usize, len: usize) -> Vec<u8> {
 }
 
 fn open(img: &'static [u8]) -> Result<Erofs<SliceSource<'static>>, FoldError> {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     Erofs::open(SliceSource::new(img), &mut cx)
 }
 
 /// Read `/name` whole.
 fn read(fs: &mut Erofs<SliceSource<'static>>, name: &str) -> Vec<u8> {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     let root = fs.root();
     let node = fs
         .lookup(root, name, &mut cx)
@@ -141,12 +131,8 @@ fn fragment_images_open_and_read() {
         fixture!("refuse_fragments.erofs"),
         fixture!("refuse_dircompress.erofs"),
     ] {
-        let mut cache = BlockCache::new(0);
         let nov = NoVerifier;
-        let mut cx = SubstrateCtx {
-            cache: &mut cache,
-            verifier: &nov,
-        };
+        let mut cx = SubstrateCtx { verifier: &nov };
         let mut fs = Erofs::open(SliceSource::new(img), &mut cx).unwrap();
         let root = fs.root();
         assert!(read_every_file(&mut fs, &mut cx, root) > 0);

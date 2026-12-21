@@ -11,7 +11,7 @@
 #[path = "support/fixture.rs"]
 mod fixture;
 
-use lamfold::{read_path, BlockCache, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold::{read_path, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 use sha2::{Digest, Sha256};
 
@@ -22,12 +22,8 @@ const MANIFEST: &str = include_str!("fixtures/chunk_indexes.sha256");
 
 #[test]
 fn files_with_8_byte_chunk_indexes_read_byte_for_byte() {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     let mut fs = Erofs::open(SliceSource::new(img()), &mut cx).unwrap();
     for line in MANIFEST.lines() {
         let mut it = line.splitn(3, ' ');
@@ -47,12 +43,8 @@ fn files_with_8_byte_chunk_indexes_read_byte_for_byte() {
 /// otherwise).
 #[test]
 fn a_chunk_read_at_the_top_of_u64_does_not_overflow() {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     let mut fs = Erofs::open(SliceSource::new(fixture!("chunkend.erofs")), &mut cx).unwrap();
     {
         let root = fs.root();

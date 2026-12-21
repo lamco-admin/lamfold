@@ -7,9 +7,7 @@
 //! Each `--device` is attached, in order, as extra device 1, 2, and so on. A
 //! volume that lists devices prints their table to stderr first.
 
-use lamfold::{
-    BlockCache, DirEntry, FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx,
-};
+use lamfold::{DirEntry, FileKind, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::{Erofs, OffsetSource, ReadPolicy};
 use sha2::{Digest, Sha256};
 
@@ -98,12 +96,8 @@ fn main() {
     }
     let image = std::fs::read(image_path.expect("usage: walk [--device FILE]... IMAGE"))
         .expect("read the image");
-    let mut cache = BlockCache::new(1 << 20);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     let mut fs = match Erofs::open_at(SliceSource::new(&image), offset, ReadPolicy::default()) {
         Ok(fs) => fs,
         Err(e) => {

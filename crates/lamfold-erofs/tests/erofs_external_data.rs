@@ -7,7 +7,7 @@
 #[path = "support/fixture.rs"]
 mod fixture;
 
-use lamfold::{BlockCache, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold::{FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 
 fn img() -> &'static [u8] {
@@ -16,12 +16,8 @@ fn img() -> &'static [u8] {
 
 #[test]
 fn the_redirect_is_the_object_path_composefs_info_prints() {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     let mut fs = Erofs::open(SliceSource::new(img()), &mut cx).unwrap();
     let root = fs.root();
     let want = [(

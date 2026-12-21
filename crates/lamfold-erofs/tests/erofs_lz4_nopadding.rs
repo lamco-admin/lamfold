@@ -14,19 +14,15 @@
 #[path = "support/fixture.rs"]
 mod fixture;
 
-use lamfold::{read_path, BlockCache, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold::{read_path, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
 use lamfold_erofs::Erofs;
 use sha2::{Digest, Sha256};
 
 const MANIFEST: &str = include_str!("fixtures/lz4_nopadding.sha256");
 
 fn check_every_file(img: &'static [u8]) {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     let mut fs = Erofs::open(SliceSource::new(img), &mut cx).unwrap();
     let mut failures = Vec::new();
     for line in MANIFEST.lines() {

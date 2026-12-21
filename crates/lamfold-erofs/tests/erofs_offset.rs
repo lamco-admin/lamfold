@@ -15,8 +15,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use lamfold::{
-    read_path, BlockCache, BlockSource, FoldError, FoldFrontend, NoVerifier, Result, SliceSource,
-    SubstrateCtx,
+    read_path, BlockSource, FoldError, FoldFrontend, NoVerifier, Result, SliceSource, SubstrateCtx,
 };
 use lamfold_erofs::{Erofs, OffsetSource, ReadPolicy};
 use sha2::{Digest, Sha256};
@@ -26,12 +25,8 @@ const DEVICES: &str = include_str!("fixtures/devices.sha256");
 const OFFSETS: [usize; 6] = [0, 512, 1000, 4096, 4097, 100_001];
 
 fn with_cx<R>(f: impl FnOnce(&mut SubstrateCtx<'_>) -> R) -> R {
-    let mut cache = BlockCache::new(0);
     let nov = NoVerifier;
-    let mut cx = SubstrateCtx {
-        cache: &mut cache,
-        verifier: &nov,
-    };
+    let mut cx = SubstrateCtx { verifier: &nov };
     f(&mut cx)
 }
 
