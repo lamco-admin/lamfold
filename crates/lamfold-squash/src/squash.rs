@@ -16,6 +16,7 @@ use lamfold::{
     BlockSource, DirEntry, FoldError, FoldFrontend, Metadata, NodeId, Result, SubstrateCtx,
 };
 
+use crate::attributes::Attributes;
 use crate::block_map::{BlockMaps, Position};
 use crate::decoded::{DecodedBlocks, Kind, MetaCursor, SIZE_MASK};
 use crate::directory::{Entry, Listing};
@@ -32,6 +33,7 @@ struct Tables {
     fragments: u64,
     fragment_count: u32,
     ids: u16,
+    id_table: u64,
     /// `bytes_used`: Nothing of the file system is stored past it.
     end: u64,
 }
@@ -46,6 +48,8 @@ pub struct SquashFs<S: BlockSource> {
     tree: DirectoryTree,
     /// The last fragment table pointer read, as (table index, value).
     fragment_pointer: Option<(u64, u64)>,
+    /// The same for the id table.
+    id_pointer: Option<(u64, u64)>,
 }
 
 /// Table starts and block pointers are u64s from the image, so adding a small
@@ -99,12 +103,14 @@ impl<S: BlockSource> SquashFs<S> {
                 fragments: sb.fragments,
                 fragment_count: sb.fragment_count,
                 ids: sb.ids,
+                id_table: sb.id_table,
                 end: sb.bytes_used,
             },
             policy,
             maps: BlockMaps::default(),
             tree: DirectoryTree::default(),
             fragment_pointer: None,
+            id_pointer: None,
         };
         if me.inode_at(me.root)?.class != Class::Directory {
             return Err(FoldError::Corrupt("squashfs: the root is not a directory"));
@@ -123,6 +129,46 @@ impl<S: BlockSource> SquashFs<S> {
         self.blocks.set_caps(&policy);
         self.maps.clear();
         self.policy = policy;
+    }
+
+    /// The owner, permissions and modification time `node`'s inode records.
+    /// [`FoldFrontend::metadata`] carries the mode only.
+    pub fn attributes(&mut self, node: NodeId) -> Result<Attributes> {
+        let head = self.inode(node)?.head;
+        Ok(Attributes {
+            mode: head.mode,
+            uid: self.id(head.uid)?,
+            gid: self.id(head.gid)?,
+            mtime: head.mtime,
+        })
+    }
+
+    /// Entry `index` of the id table, which the caller has checked against its
+    /// length.
+    fn id(&mut self, index: u16) -> Result<u32> {
+        // An array of u64 pointers to metadata blocks of 2048 u32 ids each. The
+        // blocks are written before the pointers.
+        let group = u64::from(index / 2048);
+        let entries = match self.id_pointer {
+            Some((g, p)) if g == group => p,
+            _ => {
+                let mut ptr = [0u8; 8];
+                self.blocks
+                    .src
+                    .read_at(offset_in_image(self.tables.id_table, group * 8)?, &mut ptr)?;
+                let p = u64::from_le_bytes(ptr);
+                self.id_pointer = Some((group, p));
+                p
+            }
+        };
+        let mut cursor = MetaCursor {
+            block: entries,
+            offset: usize::from(index % 2048) * 4,
+            end: self.tables.id_table,
+        };
+        let mut id = [0u8; 4];
+        self.blocks.read_metadata(&mut cursor, &mut id)?;
+        Ok(u32::from_le_bytes(id))
     }
 
     fn inode_at(&mut self, inode_ref: u64) -> Result<Inode> {
@@ -319,7 +365,7 @@ impl<S: BlockSource> FoldFrontend<S> for SquashFs<S> {
         Ok(Metadata {
             kind: inode.class.kind(),
             size: inode.size,
-            mode: 0,
+            mode: inode.head.mode,
         })
     }
 

@@ -13,6 +13,8 @@ All notable changes to lamfold-squash are documented here. The format is based o
   fragment block caches (1 MiB, 2 MiB and 4 MiB by default), a limit on the
   entries of one directory (2^20), on the data blocks of one file (2^24) and on
   the directories walked into (2^20).
+- `SquashFs::attributes` and `Attributes`: A node's mode, uid, gid and
+  modification time.
 
 ### Changed
 
@@ -28,6 +30,8 @@ All notable changes to lamfold-squash are documented here. The format is based o
 
 ### Fixed
 
+- **`Metadata::mode` was always 0.** It's now the file type and permission bits,
+  setuid, setgid and sticky included.
 - **A few bytes could make the reader allocate hundreds of MiB or several GiB,**
   which ends the boot on a UEFI heap. Directory sizes, symlink targets and block
   counts from the image are no longer allocated up front: Listings are walked

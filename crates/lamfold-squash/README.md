@@ -27,6 +27,7 @@ Spec: `the lamfold design spec` §4.
 | Data blocks (compressed or stored), sparse blocks as zeros, fragment tails | Read |
 | **`read_at` decodes only the blocks it touches**, so a file of any size reads in pieces | Read (0.1.1) |
 | **A lookup reads only the listing and the entry it matches** | Read |
+| Modes, with the file type, in `Metadata::mode`; uid, gid and mtime from `SquashFs::attributes` | Read |
 | xattrs, the export and lookup tables, the directory index (listings are scanned) | Not used |
 
 Legacy `lzma1` (id 2) and every version but 4.0 are refused with `Unsupported`.

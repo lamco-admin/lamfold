@@ -35,7 +35,32 @@ pub(crate) enum Body {
     Other,
 }
 
+/// The first 16 bytes of every inode, apart from its number.
+#[derive(Clone, Copy)]
+pub(crate) struct Head {
+    /// File type and permission bits, as `st_mode` has them.
+    pub(crate) mode: u32,
+    /// Indexes into the id table.
+    pub(crate) uid: u16,
+    pub(crate) gid: u16,
+    pub(crate) mtime: u32,
+}
+
+/// The `st_mode` type bits an inode type stands for.
+fn type_bits(itype: u16) -> u32 {
+    match itype {
+        1 | 8 => 0o040_000,
+        2 | 9 => 0o100_000,
+        3 | 10 => 0o120_000,
+        4 | 11 => 0o060_000,
+        5 | 12 => 0o020_000,
+        6 | 13 => 0o010_000,
+        _ => 0o140_000,
+    }
+}
+
 pub(crate) struct Inode {
+    pub(crate) head: Head,
     pub(crate) class: Class,
     pub(crate) size: u64,
     pub(crate) body: Body,
@@ -52,7 +77,13 @@ pub(crate) fn read_inode<S: BlockSource>(
     blocks.read_metadata(&mut cursor, &mut head)?;
     let itype = le_u16(&head, 0)?;
     let class = Class::of_type(itype)?;
-    if le_u16(&head, 4)? >= ids || le_u16(&head, 6)? >= ids {
+    let head = Head {
+        mode: type_bits(itype) | u32::from(le_u16(&head, 2)? & 0o7777),
+        uid: le_u16(&head, 4)?,
+        gid: le_u16(&head, 6)?,
+        mtime: le_u32(&head, 8)?,
+    };
+    if head.uid >= ids || head.gid >= ids {
         return Err(FoldError::Corrupt("squashfs: owner index out of range"));
     }
     let mut b = [0u8; 40];
@@ -72,6 +103,7 @@ pub(crate) fn read_inode<S: BlockSource>(
         1 => {
             let size = u32::from(le_u16(&b, 8)?);
             Inode {
+                head,
                 class,
                 size: u64::from(size),
                 body: Body::Directory {
@@ -84,6 +116,7 @@ pub(crate) fn read_inode<S: BlockSource>(
         8 => {
             let size = le_u32(&b, 4)?;
             Inode {
+                head,
                 class,
                 size: u64::from(size),
                 body: Body::Directory {
@@ -94,6 +127,7 @@ pub(crate) fn read_inode<S: BlockSource>(
             }
         }
         2 => Inode {
+            head,
             class,
             size: u64::from(le_u32(&b, 12)?),
             body: Body::File {
@@ -104,6 +138,7 @@ pub(crate) fn read_inode<S: BlockSource>(
             },
         },
         9 => Inode {
+            head,
             class,
             size: le_u64(&b, 8)?,
             body: Body::File {
@@ -119,6 +154,7 @@ pub(crate) fn read_inode<S: BlockSource>(
                 return Err(FoldError::Corrupt("squashfs: symlink target too long"));
             }
             Inode {
+                head,
                 class,
                 size: u64::from(len),
                 body: Body::Symlink {
@@ -128,6 +164,7 @@ pub(crate) fn read_inode<S: BlockSource>(
             }
         }
         _ => Inode {
+            head,
             class,
             size: 0,
             body: Body::Other,

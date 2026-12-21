@@ -27,6 +27,8 @@ pub(crate) struct Superblock {
     pub(crate) fragment_count: u32,
     /// Entries of the id table, which every inode indexes.
     pub(crate) ids: u16,
+    /// Where the id table's pointers start.
+    pub(crate) id_table: u64,
     /// Whether an xz options block has to be checked.
     pub(crate) has_xz_options: bool,
 }
@@ -110,8 +112,8 @@ impl Superblock {
         } else {
             pointers_fit(fragments, fragment_count.div_ceil(512), bytes_used)
         };
-        let ids_fit =
-            ids != 0 && pointers_fit(le_u64(sb, 48)?, u32::from(ids.div_ceil(2048)), bytes_used);
+        let id_table = le_u64(sb, 48)?;
+        let ids_fit = ids != 0 && pointers_fit(id_table, u32::from(ids.div_ceil(2048)), bytes_used);
         let optional_fit = [56, 88]
             .iter()
             .all(|&at| le_u64(sb, at).is_ok_and(|start| start == NO_TABLE || start <= bytes_used));
@@ -133,6 +135,7 @@ impl Superblock {
             fragments,
             fragment_count,
             ids,
+            id_table,
             has_xz_options: codec == Codec::Xz && le_u16(sb, 24)? & HAS_OPTIONS != 0,
         })
     }
