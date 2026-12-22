@@ -10,11 +10,10 @@
 > fs-verity integrity story.
 
 Reads over a `lamfold::BlockSource` and implements `lamfold::FoldFrontend`.
-EROFS is the forward standard for immutable images — the metadata format
+EROFS is the forward standard for immutable images, and the metadata format
 **composefs** builds on for content-addressed OS (bootc/Silverblue) and OCI
-images — so this is where the lamfold stack meets the shepherd: read the
-metadata here, anchor trust in lamfold's native fs-verity Merkle. Spec:
-`the lamfold design spec` §4 + §7.
+images, so this is where the lamfold stack meets the shepherd: read the
+metadata here, anchor trust in lamfold's native fs-verity Merkle.
 
 - **Website:** [LamBoot](https://lamco.ai/products/lamboot/), the bootloader lamfold is written for
 - **Documentation:** [docs.rs/lamfold-erofs](https://docs.rs/lamfold-erofs) and the [LamBoot docs](https://lamco.ai/products/lamboot/docs/)
@@ -50,7 +49,7 @@ volume with a device table), `allow_compressed`, `allowed_algorithms`,
 | The shepherd: `MerkleVerifier` gates every data block read; tampered media fails with `VerifyFailed` | Done |
 | ztailpacking (`-E ztailpacking`, a file's last pcluster inline in its metadata), fragments and the packed inode (`-E fragments`, `all-fragments`, `fragdedupe`: file tails or whole small files in one hidden file, which may itself be compressed), plain pclusters stored interlaced, and deduplicated pclusters (`-E dedupe`) for every algorithm | Read (`--zD` compressed directories too) |
 | The 48-bit layout (`-E 48bit`): block addresses above 32 bits in inodes, 8-byte chunk indexes with a 48-bit address, the 8-byte root nid, the device table's high halves, dot-omitted directories, and the encoded-extents index of compressed files (4, 8, 16 and 32-byte records, holes, raw and shifted extents, a fragment as the last extent) | Read. The kernel and erofs-utils label it experimental; `ReadPolicy::allow_experimental` (default `true`) refuses it at open when `false`. Verified against 52 images from mkfs.erofs 1.9.4 and the `dev` branch; hand-built images cover block addresses above 2^32 and the 8- and 32-byte record sizes (no tool here writes them) |
-| Metabox (`mkfs.erofs -m`): inodes whose nid has bit 63 set, kept in a regular file the superblock names that may itself be compressed | Read. Verified against 37 images from mkfs.erofs 1.9.4 and the `dev` branch; `fsck.erofs` of 1.9.4 extracts wrong data from them (as the dossier found) and that of `dev` agrees with the source tree on all but the ztailpacking ones, so the tree is the oracle. Xattrs are read where the volume keeps each area (inline entries with the inode, the shared area and long prefixes by the compat bits); a corpus image with xattrs in a metabox reads identical |
+| Metabox (`mkfs.erofs -m`): inodes whose nid has bit 63 set, kept in a regular file the superblock names that may itself be compressed | Read. Verified against 37 images from mkfs.erofs 1.9.4 and the `dev` branch; `fsck.erofs` of 1.9.4 extracts wrong data from them and that of `dev` agrees with the source tree on all but the ztailpacking ones, so the tree is the oracle. Xattrs are read where the volume keeps each area (inline entries with the inode, the shared area and long prefixes by the compat bits); a corpus image with xattrs in a metabox reads identical |
 | An image embedded at a byte offset of a larger source (the kernel's `fsoffset`) | Read through `Erofs::open_at(source, offset, policy)` and `OffsetSource`, a `BlockSource` window. All addressing is relative to the image, nothing outside it is read, and the offset is bounds-checked against the source. Verified with 67 real images embedded at five offsets in noise with a decoy magic, and 16 images from `mkfs.erofs --offset` (the other 20 that `dev` wrote there are invalid to its own `fsck.erofs` too) |
 | Unknown incompat features | Refused at open with `Unsupported` |
 | Extra devices (`--blobdev`, the device table): 4- and 8-byte chunk indexes with device ids, the unified address space | Read; the caller supplies each device with `Erofs::attach_device` (see `docs/DEVICES.md`). A file whose device wasn't supplied fails with `Unsupported`, never as zeros |
@@ -70,8 +69,28 @@ superblock's `dirblkbits` byte is declared in the format but unused by mkfs and 
 erofs-utils' reader, which both cut directories at the block size; this reader
 does the same, and an image that sets it reads as it does with it clear.
 
-Nothing on the refused list is misread: An image that uses one of them fails to
-open, or the file that uses it fails to read, with a typed error.
+`Metadata::mode` is the permission bits only (`0o7777`); the file type is `kind`.
+The superblock checksum is verified when the volume has one (`SB_CHKSUM`, which
+`mkfs.erofs` sets by default), and a mismatch is `Corrupt` at open.
+
+What it refuses, with a typed error and never a misread:
+
+- Unknown incompatible features, and a block size above 64 KiB, at open
+  (`Unsupported`).
+- An inode that sets a reserved `i_format` bit, a chunk-based directory, and a
+  compressed pcluster over the format's caps (1 MiB encoded, 12 MiB decoded), at
+  the read (`Unsupported`).
+- A composefs file whose data is in the object store, and a file on an extra
+  device that wasn't attached (`Unsupported`, never zeros).
+- Whatever `ReadPolicy` switches off: compressed files, an algorithm, the
+  experimental layouts (`allow_experimental`), or more extra devices than
+  `max_extra_devices`.
+- A directory entry whose name holds a NUL or a slash, and an LZMA config with a
+  dictionary above 8 MiB (`Corrupt`).
+- A read that would cost more than 16 MiB plus 1 MiB per block asked of
+  compressed data from the device (`Corrupt`), a directory over 64 MiB or a
+  listing past `max_dir_entries` (`FileTooLarge`). Every allocation sized by the
+  image is checked first and made with `try_reserve`.
 
 Tested against images from erofs-utils 1.8.6 and 1.9.4 (and 1.9.4 built for
 64 KiB blocks): Every option above over a mixed tree, a tree of real executables (which exposed a silent LZ4 misread
@@ -112,19 +131,20 @@ The `lz4` codec is on by default; enable `deflate`, `zstd` and `lzma` as needed.
 ## The shepherd (integrity)
 
 The `verity` feature (on by default) pulls `lamfold/verify`, the substrate's
-native fs-verity SHA-256 Merkle (RustCrypto `sha2`). `lamfold::fsverity_digest`
-reproduces the exact measurement of the `fsverity` userspace tool — the digest
-composefs/bootc sign — and `lamfold::MerkleVerifier` implements the substrate
-`Verifier` seam so any frontend's reads can be trust-gated. Build one with the
-content and the digest you trust, from a signed source and never from the media
-being checked, and put it in the `SubstrateCtx`: Tampered media then fails the
+native fs-verity Merkle for SHA-256 and SHA-512 (RustCrypto `sha2`). `lamfold::fsverity_digest`
+reproduces the exact measurement of the `fsverity` userspace tool, the digest
+composefs/bootc sign, and `lamfold::MerkleVerifier` implements the substrate
+`Verifier` seam so any frontend's reads can be trust-gated. Build one with
+`MerkleVerifier::over(data, algorithm, block_log, salt, trusted)`, giving it the
+digest you trust from a signed source and never one read from the media being
+checked, and put it in the `SubstrateCtx`: Tampered media then fails the
 read. Use `NoVerifier` for unverified media.
 
 ## Clean-room posture
 
 Derived only from the public EROFS format docs. The on-disk header
 `fs/erofs/erofs_fs.h` is itself **SPDX MIT**, so its struct layout is referenced
-directly; the GPL-2 EROFS *driver* (`fs/erofs/*.c`) is fenced off — never read
+directly; the GPL-2 EROFS *driver* (`fs/erofs/*.c`) is fenced off: Never read
 or copied.
 
 ## Build / test
