@@ -445,6 +445,20 @@ fn insert_newc_archive(
     Ok(pos)
 }
 
+/// Where `file`, a slice `cpio_reader` took from `archive`, starts in it.
+///
+/// The reader hands back an empty slice that points nowhere in `archive` when
+/// a record's name or padding runs past the end of the input, so a slice that
+/// doesn't lie inside it means the record was cut short.
+fn offset_in(archive: &[u8], file: &[u8]) -> Result<usize> {
+    let off = (file.as_ptr() as usize).checked_sub(archive.as_ptr() as usize);
+    off.filter(|&o| {
+        o.checked_add(file.len())
+            .is_some_and(|end| end <= archive.len())
+    })
+    .ok_or(FoldError::Corrupt("cpio_truncated"))
+}
+
 /// Whether a record of the odc or old binary format that starts `rest` is the
 /// trailer. `odc` says which of the two formats the archive is.
 fn is_single_trailer(rest: &[u8], odc: bool) -> bool {
@@ -469,12 +483,11 @@ fn insert_single(
     limits: &mut TreeLimits,
 ) -> Result<()> {
     let archive = &buffers[0];
-    let base = archive.as_ptr() as usize;
     let odc = archive.starts_with(b"070707");
     let mut next = 0;
     for entry in cpio_reader::iter_files(archive) {
         let file = entry.file();
-        let off = file.as_ptr() as usize - base;
+        let off = offset_in(archive, file)?;
         // The old binary format pads a record's data to an even length.
         next = off + file.len() + if odc { 0 } else { file.len() % 2 };
         limits.take_record()?;

@@ -379,3 +379,33 @@ fn metadata_mode_has_no_file_type_bits() {
         assert_eq!(metadata(&mut fs, path).mode, mode, "{path}");
     }
 }
+
+/// A record of the old binary or odc format whose name runs to the end of the
+/// input, with no data after it. The reader hands back an empty slice that
+/// doesn't point into the input, and `open` took its offset from the pointer
+/// difference: A debug build panicked with "attempt to subtract with overflow",
+/// and a release build stored a wrapped offset that panicked on the first read of
+/// the node. The first five files are the smallest the fuzzer found (a 587 and
+/// an 875 byte one among them), and the last is a regular file.
+const DANGLING_EMPTY: &[(&str, &[u8])] = &[
+    ("29", include_bytes!("fixtures/dangling_empty_29.bin")),
+    ("33", include_bytes!("fixtures/dangling_empty_33.bin")),
+    ("59", include_bytes!("fixtures/dangling_empty_59.bin")),
+    ("587", include_bytes!("fixtures/dangling_empty_587.bin")),
+    ("875", include_bytes!("fixtures/dangling_empty_875.bin")),
+    (
+        "regular",
+        include_bytes!("fixtures/dangling_empty_regular.bin"),
+    ),
+];
+
+#[test]
+fn a_record_that_runs_past_the_input_is_refused() {
+    for (what, image) in DANGLING_EMPTY {
+        match open(image) {
+            Err(FoldError::Corrupt("cpio_truncated")) => {}
+            Err(other) => panic!("{what}: {other:?}"),
+            Ok(_) => panic!("{what}: opened"),
+        }
+    }
+}

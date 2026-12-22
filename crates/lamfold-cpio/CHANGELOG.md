@@ -8,6 +8,12 @@ All notable changes to lamfold-cpio are documented here. The format is based on
 
 ### Fixed
 
+- An odc or binary record cut short inside its name or padding is
+  `Corrupt("cpio_truncated")`. The reader returns an empty slice that points
+  outside the input for such a record, and `open` took the record's offset from
+  the pointer difference: A debug build panicked with a subtraction overflow,
+  and a release build stored a wrapped offset that panicked on the first read of
+  that node. The offset is now checked to lie inside the input.
 - `Metadata::mode` is the permission bits only (`mode & 0o7777`, with setuid,
   setgid and sticky), as in the other lamfold crates, and `metadata` masks it
   itself rather than relying on what the tree stored. Published 0.1.2 already
