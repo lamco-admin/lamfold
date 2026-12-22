@@ -6,6 +6,8 @@ All notable changes to lamfold-cpio are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
 ### Breaking
 
 - Input that isn't an archive is `Corrupt("cpio_not_an_archive")`. `open` returned

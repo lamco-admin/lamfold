@@ -6,6 +6,8 @@ All notable changes to lamfold-udf are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
 ### Breaking
 
 - Partition maps are read, where every volume was taken to be physically

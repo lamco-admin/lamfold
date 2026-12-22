@@ -6,6 +6,8 @@ All notable changes to lamfold-cramfs are documented here. The format is based o
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
 ### Breaking
 
 - A superblock with a flag the format doesn't define is `Unsupported("cramfs:

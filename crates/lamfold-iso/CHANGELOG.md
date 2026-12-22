@@ -6,6 +6,8 @@ All notable changes to lamfold-iso are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
 ### Breaking
 
 - A logical block size other than 512, 1024 or 2048 is `Corrupt("iso: bad logical

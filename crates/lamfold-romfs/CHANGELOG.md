@@ -6,6 +6,8 @@ All notable changes to lamfold-romfs are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
 ### Changed
 
 - `Metadata::mode` carries permission bits, where it was always 0: 0644, or 0755

@@ -7,6 +7,8 @@ crate keeps its own changelog.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
 ### Breaking
 
 - `SubstrateCtx` has no `cache` field. Build it with `verifier` alone. The cache

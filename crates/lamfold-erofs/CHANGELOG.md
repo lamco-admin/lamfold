@@ -6,6 +6,8 @@ All notable changes to lamfold-erofs are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
 ### Breaking
 
 - The crate calls `lamfold::decode_into`, `lz4_block_with_dict_into` and

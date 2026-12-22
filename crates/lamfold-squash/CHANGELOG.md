@@ -6,6 +6,8 @@ All notable changes to lamfold-squash are documented here. The format is based o
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
 ### Breaking
 
 - The crate needs a `lamfold` with `decode_into_with_dict_limit`, which 0.1.5
