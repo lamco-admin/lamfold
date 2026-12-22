@@ -36,8 +36,85 @@ const NEWC_HEADER: usize = 110;
 const NEWC_MAGIC: &[u8] = b"070701";
 const CRC_MAGIC: &[u8] = b"070702";
 const TRAILER: &[u8] = b"TRAILER!!!";
+/// The odc (`070707`) header is 76 bytes, and the old binary one 26; a record's
+/// name follows it.
+const ODC_HEADER: usize = 76;
+const BINARY_HEADER: usize = 26;
 /// The kernel's limit on a name (`PATH_MAX`).
 const MAX_NAME: usize = 4096;
+/// What one `open` may build. Every path component a record implies is a node
+/// with its own map (about 450 bytes for a directory), so a few kilobytes of
+/// compressed names could ask for gigabytes. The limits are far above any real
+/// initramfs (Debian's has about 6,000 entries) and keep the tree to roughly
+/// 120 MB.
+const MAX_ENTRIES: usize = 1 << 18;
+/// Records read in all, counting those that replace an earlier one.
+const MAX_RECORDS: usize = 1 << 19;
+/// The bytes of every node's name together.
+const MAX_NAME_BYTES: usize = 32 << 20;
+/// Path components looked up in all, counting those of a link's target. A name
+/// can lead through 40 links of 4,000 bytes each, and archives of such names
+/// compress very well, so without a limit a few hundred kilobytes cost seconds.
+/// Real archives use a few per record.
+const MAX_PATH_STEPS: usize = 1 << 22;
+
+/// What an `open` has left of [`MAX_ENTRIES`], [`MAX_RECORDS`] and
+/// [`MAX_NAME_BYTES`].
+struct TreeLimits {
+    entries: usize,
+    records: usize,
+    name_bytes: usize,
+    path_steps: usize,
+}
+
+impl TreeLimits {
+    const fn new() -> Self {
+        TreeLimits {
+            entries: MAX_ENTRIES,
+            records: MAX_RECORDS,
+            name_bytes: MAX_NAME_BYTES,
+            path_steps: MAX_PATH_STEPS,
+        }
+    }
+
+    fn take_path_step(&mut self) -> Result<()> {
+        self.path_steps = self
+            .path_steps
+            .checked_sub(1)
+            .ok_or(FoldError::Unsupported("cpio_path_work_exceeded"))?;
+        Ok(())
+    }
+
+    fn take_record(&mut self) -> Result<()> {
+        self.records = self
+            .records
+            .checked_sub(1)
+            .ok_or(FoldError::Unsupported("cpio_too_many_entries"))?;
+        Ok(())
+    }
+
+    fn take_node(&mut self, name_len: usize) -> Result<()> {
+        self.entries = self
+            .entries
+            .checked_sub(1)
+            .ok_or(FoldError::Unsupported("cpio_too_many_entries"))?;
+        self.name_bytes = self
+            .name_bytes
+            .checked_sub(name_len)
+            .ok_or(FoldError::Unsupported("cpio_names_too_large"))?;
+        Ok(())
+    }
+}
+
+fn out_of_memory() -> FoldError {
+    FoldError::Io("cpio: out of memory")
+}
+
+fn push_fallible<T>(v: &mut Vec<T>, item: T) -> Result<()> {
+    v.try_reserve(1).map_err(|_| out_of_memory())?;
+    v.push(item);
+    Ok(())
+}
 
 /// One newc or CRC record.
 struct Record {
@@ -98,8 +175,13 @@ fn parse_record(archive: &[u8], at: usize, crc: bool) -> Result<(Record, usize)>
             return Err(FoldError::Corrupt("cpio_bad_crc"));
         }
     }
+    // The kernel reads a name as a C string, so a NUL inside namesize ends it.
+    let name_len = archive[name_start..name_end]
+        .iter()
+        .position(|&b| b == 0)
+        .unwrap_or(name_end - name_start);
     let record = Record {
-        name: (name_start, name_end - name_start),
+        name: (name_start, name_len),
         mode,
         inode: (devmajor, devminor, ino),
         nlink,
@@ -159,11 +241,12 @@ fn components(path: &str) -> impl DoubleEndedIterator<Item = &str> {
 fn insert(
     buffers: &[Vec<u8>],
     nodes: &mut Vec<Node>,
+    limits: &mut TreeLimits,
     path: &str,
     kind: FileKind,
     mode: u32,
     data: Span,
-) {
+) -> Result<()> {
     // Each component, and whether it's from the record's own name. Only those
     // may imply a directory; a link target's components have to exist.
     let mut pending: Vec<(&str, bool)> = components(path).rev().map(|c| (c, true)).collect();
@@ -171,36 +254,41 @@ fn insert(
     let mut parents: Vec<usize> = Vec::new();
     let mut links = 0u32;
     while let Some((comp, named)) = pending.pop() {
+        limits.take_path_step()?;
         // A link is followed only with more of the name to come, so this is the
         // name's last component.
         let last = pending.is_empty();
         if nodes[cur].kind != FileKind::Directory {
-            return;
+            return Ok(());
         }
         // `..` is the parent, never a child's name. A name ending in it names a
         // directory that already exists, so the record adds nothing.
         if comp == ".." {
             if last {
-                return;
+                return Ok(());
             }
             cur = parents.pop().unwrap_or(0);
             continue;
         }
         let Some(&existing) = nodes[cur].children.get(comp) else {
             if !named {
-                return;
+                return Ok(());
             }
+            limits.take_node(comp.len())?;
             let id = nodes.len();
-            nodes.push(if last {
-                Node {
-                    kind,
-                    data,
-                    mode,
-                    children: BTreeMap::new(),
-                }
-            } else {
-                Node::dir(0o755)
-            });
+            push_fallible(
+                nodes,
+                if last {
+                    Node {
+                        kind,
+                        data,
+                        mode,
+                        children: BTreeMap::new(),
+                    }
+                } else {
+                    Node::dir(0o755)
+                },
+            )?;
             nodes[cur].children.insert(comp.to_string(), id as NodeId);
             parents.push(cur);
             cur = id;
@@ -214,12 +302,12 @@ fn insert(
             // which also bounds the work here. An empty target it makes and
             // follows, staying in the link's directory.
             if links > MAX_SYMLINKS || link.len >= MAX_NAME {
-                return;
+                return Ok(());
             }
             let Ok(target) =
                 core::str::from_utf8(&buffers[link.buf][link.off..link.off + link.len])
             else {
-                return;
+                return Ok(());
             };
             if target.starts_with('/') {
                 cur = 0;
@@ -230,14 +318,25 @@ fn insert(
         }
         parents.push(cur);
         cur = child;
-        // An explicit record can fill in a node first implied by a child, and a
-        // directory replaces whatever else was there.
-        if last && (kind != FileKind::Directory || nodes[cur].kind != FileKind::Directory) {
-            nodes[cur].kind = kind;
-            nodes[cur].data = data;
-            nodes[cur].mode = mode;
+        if !last {
+            continue;
+        }
+        // An explicit record can fill in a node first implied by a child. A
+        // directory record on a directory sets its mode and keeps its entries,
+        // and replaces anything else. A file or link replaces what's there,
+        // except a directory with entries: The kernel's `rmdir` fails on it, so
+        // it stays.
+        match (kind, nodes[cur].kind) {
+            (FileKind::Directory, FileKind::Directory) => nodes[cur].mode = mode,
+            (_, FileKind::Directory) if !nodes[cur].children.is_empty() => {}
+            _ => {
+                nodes[cur].kind = kind;
+                nodes[cur].data = data;
+                nodes[cur].mode = mode;
+            }
         }
     }
+    Ok(())
 }
 
 /// Fold every archive in `buffers[idx]` into the tree, as the kernel unpacks
@@ -249,6 +348,7 @@ fn insert(
 fn insert_chain(
     buffers: &mut Vec<Vec<u8>>,
     nodes: &mut Vec<Node>,
+    limits: &mut TreeLimits,
     idx: usize,
     budget: &mut usize,
 ) -> Result<()> {
@@ -272,16 +372,16 @@ fn insert_chain(
             let (out, used) = decode_stream(codec, rest, *budget)?;
             *budget -= out.len();
             pos += used;
-            buffers.push(out);
+            push_fallible(buffers, out)?;
             let member = buffers.len() - 1;
-            insert_chain(buffers, nodes, member, budget)?;
+            insert_chain(buffers, nodes, limits, member, budget)?;
             continue;
         }
         let newc = rest.starts_with(CRC_MAGIC) || rest.starts_with(NEWC_MAGIC);
         if !newc || pos % 4 != 0 {
             return Err(FoldError::Corrupt("cpio_junk_between_archives"));
         }
-        pos = insert_newc_archive(buffers, idx, nodes, pos)?;
+        pos = insert_newc_archive(buffers, idx, nodes, limits, pos)?;
     }
 }
 
@@ -291,6 +391,7 @@ fn insert_newc_archive(
     buffers: &[Vec<u8>],
     idx: usize,
     nodes: &mut Vec<Node>,
+    limits: &mut TreeLimits,
     start: usize,
 ) -> Result<usize> {
     let archive = &buffers[idx];
@@ -310,7 +411,8 @@ fn insert_newc_archive(
         if &archive[name_off..name_off + name_len] == TRAILER {
             break;
         }
-        records.push(record);
+        limits.take_record()?;
+        push_fallible(&mut records, record)?;
     }
 
     // newc stores a hard-linked file's data once, with the last of its links,
@@ -333,26 +435,66 @@ fn insert_newc_archive(
         insert(
             buffers,
             nodes,
+            limits,
             name,
             kind,
             r.mode & 0o7777,
             Span { buf: idx, off, len },
-        );
+        )?;
     }
     Ok(pos)
 }
 
+/// Where `file`, a slice `cpio_reader` took from `archive`, starts in it.
+///
+/// The reader hands back an empty slice that points nowhere in `archive` when
+/// a record's name or padding runs past the end of the input, so a slice that
+/// doesn't lie inside it means the record was cut short.
+fn offset_in(archive: &[u8], file: &[u8]) -> Result<usize> {
+    let off = (file.as_ptr() as usize).checked_sub(archive.as_ptr() as usize);
+    off.filter(|&o| {
+        o.checked_add(file.len())
+            .is_some_and(|end| end <= archive.len())
+    })
+    .ok_or(FoldError::Corrupt("cpio_truncated"))
+}
+
+/// Whether a record of the odc or old binary format that starts `rest` is the
+/// trailer. `odc` says which of the two formats the archive is.
+fn is_single_trailer(rest: &[u8], odc: bool) -> bool {
+    let (magic, header) = if odc {
+        (rest.starts_with(b"070707"), ODC_HEADER)
+    } else {
+        (
+            rest.starts_with(&[0o161, 0o307]) || rest.starts_with(&[0o307, 0o161]),
+            BINARY_HEADER,
+        )
+    };
+    magic && rest.get(header..header + TRAILER.len()) == Some(TRAILER)
+}
+
 /// Fold a single odc or binary archive into the tree (formats the kernel
-/// doesn't take for an initramfs, so never chained).
-fn insert_single(buffers: &[Vec<u8>], nodes: &mut Vec<Node>) {
+/// doesn't take for an initramfs, so never chained). The reader stops at the
+/// trailer, at the end of the input, and at a record it can't parse, so what's
+/// after the last record read decides whether that was the whole archive.
+fn insert_single(
+    buffers: &[Vec<u8>],
+    nodes: &mut Vec<Node>,
+    limits: &mut TreeLimits,
+) -> Result<()> {
     let archive = &buffers[0];
-    let base = archive.as_ptr() as usize;
+    let odc = archive.starts_with(b"070707");
+    let mut next = 0;
     for entry in cpio_reader::iter_files(archive) {
         let file = entry.file();
-        let off = file.as_ptr() as usize - base;
+        let off = offset_in(archive, file)?;
+        // The old binary format pads a record's data to an even length.
+        next = off + file.len() + if odc { 0 } else { file.len() % 2 };
+        limits.take_record()?;
         insert(
             buffers,
             nodes,
+            limits,
             entry.name(),
             file_kind(entry.mode().bits()),
             entry.mode().bits() & 0o7777,
@@ -361,8 +503,15 @@ fn insert_single(buffers: &[Vec<u8>], nodes: &mut Vec<Node>) {
                 off,
                 len: file.len(),
             },
-        );
+        )?;
     }
+    match archive.get(next.min(archive.len())..) {
+        Some([]) => {}
+        Some(rest) if is_single_trailer(rest, odc) => {}
+        _ if next == 0 => return Err(FoldError::Corrupt("cpio_not_an_archive")),
+        _ => return Err(FoldError::Corrupt("cpio_truncated")),
+    }
+    Ok(())
 }
 
 /// A mounted cpio archive presented as a read-only tree.
@@ -405,19 +554,35 @@ impl<S: BlockSource> FoldFrontend<S> for Cpio<S> {
     fn open(src: S, _cx: &mut SubstrateCtx<'_>) -> Result<Self> {
         let mut src = src;
         let len = checked_full_read_len(src.len())?;
-        let mut archive = vec![0u8; len];
+        let mut archive = Vec::new();
+        archive
+            .try_reserve_exact(len)
+            .map_err(|_| out_of_memory())?;
+        archive.resize(len, 0);
         src.read_at(0, &mut archive)?;
 
         let mut nodes = vec![Node::dir(0o755)]; // node 0 = root
-        let newc = archive.starts_with(NEWC_MAGIC) || archive.starts_with(CRC_MAGIC);
+                                                // The kernel skips zero bytes before an archive, and takes a compressed
+                                                // one first, as a plain initramfs is. The single formats start at the
+                                                // first byte.
+        let lead = archive.iter().position(|&b| b != 0);
+        let rest = lead.map_or(&[][..], |n| &archive[n..]);
+        let chained = rest.starts_with(NEWC_MAGIC)
+            || rest.starts_with(CRC_MAGIC)
+            || StreamCodec::sniff(rest).is_some();
+        let single = lead == Some(0) && !chained;
+        if !chained && !single {
+            return Err(FoldError::Corrupt("cpio_not_an_archive"));
+        }
         let mut buffers = vec![archive];
-        if newc {
+        let mut limits = TreeLimits::new();
+        if chained {
             // The decompressed members together get the same bound as one
             // whole-file read.
             let mut budget = checked_full_read_len(MAX_BOOT_FILE_BYTES)?;
-            insert_chain(&mut buffers, &mut nodes, 0, &mut budget)?;
+            insert_chain(&mut buffers, &mut nodes, &mut limits, 0, &mut budget)?;
         } else {
-            insert_single(&buffers, &mut nodes);
+            insert_single(&buffers, &mut nodes, &mut limits)?;
         }
         Ok(Cpio {
             buffers,
@@ -448,7 +613,9 @@ impl<S: BlockSource> FoldFrontend<S> for Cpio<S> {
         if node.kind != FileKind::Directory {
             return Err(FoldError::NotDirectory);
         }
-        let mut out = Vec::with_capacity(node.children.len());
+        let mut out = Vec::new();
+        out.try_reserve_exact(node.children.len())
+            .map_err(|_| out_of_memory())?;
         for (name, &child) in &node.children {
             out.push(DirEntry {
                 name: name.clone(),
@@ -468,7 +635,7 @@ impl<S: BlockSource> FoldFrontend<S> for Cpio<S> {
             } else {
                 n.data.len as u64
             },
-            mode: n.mode,
+            mode: n.mode & 0o7777,
         })
     }
 
@@ -498,6 +665,11 @@ impl<S: BlockSource> FoldFrontend<S> for Cpio<S> {
         if n.kind != FileKind::Symlink {
             return Ok(None);
         }
-        Ok(Some(self.bytes(n.data).to_vec()))
+        let target = self.bytes(n.data);
+        let mut out = Vec::new();
+        out.try_reserve_exact(target.len())
+            .map_err(|_| out_of_memory())?;
+        out.extend_from_slice(target);
+        Ok(Some(out))
     }
 }
