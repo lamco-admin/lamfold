@@ -27,5 +27,3 @@ contains no compression code.
 Test fixtures are generated with mkcramfs from cramfs-tools (a tool, not a
 source) and verified with cramfsck as an oracle; the on-disk bytes are data, not
 code.
-
-M0 license-gate audit: the project license audit

@@ -21,5 +21,3 @@ No GPL/LGPL/AGPL/MPL/EUPL anywhere in the dependency tree (cargo-deny enforced).
 Format frontend crates (lamfold-iso, -udf, -squash, -erofs, …) are clean-roomed
 from public specifications and carry their own NOTICE recording the BSD/MIT
 references studied; they copy no GPL implementation code.
-
-M0 license-gate audit: the project license audit

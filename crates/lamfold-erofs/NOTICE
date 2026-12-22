@@ -75,5 +75,3 @@ validated byte-for-byte against the `fsverity` userspace tool as an oracle.
 
 Test fixtures are generated with mkfs.erofs (a tool, not a source) and verified
 with dump.erofs / fsck.erofs as oracles; the on-disk bytes are data, not code.
-
-M0 license-gate audit: the project license audit
