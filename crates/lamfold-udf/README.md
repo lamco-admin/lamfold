@@ -29,6 +29,11 @@ UDF Bridge optical media.
 | Sparable (CD-RW, DVD-RW), virtual (VAT, write-once) and metadata (UDF 2.50 and later) partitions; more than one partition; extended_ad | Refused as `Unsupported` |
 | Extended attributes, named streams, owners, times, volume label; the reserve descriptor sequence; multisession | Not read |
 
+A name that is `.`, `..`, empty or undecodable, or that holds `/` or NUL, isn't
+listed, and a File Entry that can't be read lists as `Other` instead of failing its
+directory. A block address that would wrap is `Corrupt`, and a file with too many
+extents or a directory with too many entries is `Unsupported`.
+
 Checked against `mkudffs` images (UDF 1.02 to 2.01, every block size) populated
 by the kernel through a loop mount, and against `genisoimage -udf` images.
 Windows install media haven't been checked against this version. Builds

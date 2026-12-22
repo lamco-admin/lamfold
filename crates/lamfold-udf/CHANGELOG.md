@@ -6,48 +6,57 @@ All notable changes to lamfold-udf are documented here. The format is based on
 
 ## [Unreleased]
 
+### Breaking
+
+- Partition maps are read, where every volume was taken to be physically
+  addressed. Only a volume with a single physical partition opens. Sparable (CD-RW
+  and DVD-RW), virtual (VAT) and metadata partitions are `Unsupported`, each with
+  its own reason, and so is a second partition. A sparable volume with a remapped
+  packet used to return the old bytes of a file with no error. The refusal also
+  covers CD-RW and DVD-RW volumes with nothing remapped, which did read before.
+- Every descriptor's tag is checked (header checksum, CRC and recorded location),
+  and a block that only carries the right identifier is `Corrupt`.
+- Names that are `.`, `..`, empty, undecodable, or that contain `/` or NUL aren't
+  listed. One undecodable name no longer fails its whole directory.
+- Use the crate with the `lamfold` release it ships with: `SubstrateCtx` no longer
+  has a `cache` field. The minimum Rust version is 1.88.
+
 ### Added
 
-- `Metadata::mode` carries the File Entry's permissions as POSIX bits: owner,
-  group and other read, write and execute, plus setuid, setgid and sticky, with
-  no file type bits. It was always 0. Owners and times are still not exposed.
-- Symbolic links. Their targets are read, so paths resolve through them, and
-  `metadata` reports the target's length. Every link used to fail resolution
-  as corrupt.
-- Logical block sizes of 512, 1024 and 4096 bytes. Only 2048 opened before,
-  and `mkudffs` writes 512 on an image file.
-- The backup anchors, at 256 sectors before the last one and in the last one,
+- `Metadata::mode` carries the File Entry's permissions as POSIX bits (owner,
+  group and other read, write and execute, plus setuid, setgid and sticky) with no
+  file type bits. It was always 0. Owners and times aren't exposed.
+- Symbolic links: Their targets are read, so paths resolve through them, and
+  `metadata` reports the target's length. Every link used to fail resolution as
+  corrupt.
+- Logical block sizes of 512, 1024 and 4096 bytes, where only 2048 opened. `mkudffs`
+  writes 512 on an image file.
+- The backup anchors, 256 sectors before the last sector and in the last sector,
   are tried when sector 256 has none.
 
 ### Changed
 
-- The `lamfold` substrate requirement moves with its next release, which
-  changes `SubstrateCtx`, and the minimum Rust version becomes 1.88.
-- A lookup compares names from the directory's data and reads only the File
-  Entry that matches, where it read every sibling's.
+- A lookup compares names from the directory's data and reads only the File Entry
+  that matches, where it read every sibling's.
 
 ### Fixed
 
-- Allocation-extent continuation is followed. A directory of a few thousand
-  entries the kernel wrote, or one holding a fragmented file, couldn't be read
-  and neither could its parent.
-- A File Entry that can't be read no longer fails its directory's listing. It
-  lists as `Other`, and reading it returns the reason.
-- A block address (a 32-bit partition start plus a 32-bit block number) that
-  would wrap is refused. The five sites that added them (extent, file set, root
-  ICB and directory entries) go through one checked helper.
-- Inline file data is sliced with a checked range. No input that reached past
-  the end is known.
-- Partition maps weren't read, so every volume was taken to be physically
-  addressed. On a sparable volume with a remapped packet that returned the old
-  bytes of a file with no error. Only a single physical partition is opened
-  now; sparable, virtual (VAT) and metadata partitions are refused as
-  unsupported, each with its own reason. That includes CD-RW and DVD-RW
-  volumes with nothing remapped, which did read before.
-- Every descriptor's tag is checked: Header checksum, CRC and recorded
-  location. A block that only carries the right identifier is refused.
-- Names that are `.`, `..`, empty, undecodable, or contain `/` or NUL aren't
-  listed. One undecodable name no longer fails its whole directory.
+- Allocation-extent continuation is followed. A directory of a few thousand entries
+  written by the kernel, or one holding a fragmented file, couldn't be read, and
+  neither could its parent.
+- A File Entry that can't be read no longer fails its directory's listing. It lists
+  as `Other`, and reading it returns the reason.
+
+### Hardening
+
+- A block address (a 32-bit partition start plus a 32-bit block number) that would
+  wrap is `Corrupt("udf: block address out of range")`. The five sites that added
+  them go through one checked helper, and inline file data is sliced with a checked
+  range.
+- Allocation is bounded by what a volume can ask for: A file with too many extents
+  is `Unsupported("udf: file has too many extents")`, a directory with too many
+  entries is `Unsupported("udf: directory has too many entries")`, and an
+  allocation that fails is `Io("udf: out of memory")`.
 
 ## [0.1.1] - 2026-10-15
 
