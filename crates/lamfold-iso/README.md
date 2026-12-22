@@ -33,6 +33,12 @@ earlier `lamoptical` scaffold.
 | Extended attribute records | Skipped |
 | Interleaved files | Not yet |
 
+`Metadata::mode` is the permission bits of `PX` (`0o7777`), and 0 on a volume
+without Rock Ridge. Logical block sizes are 512, 1024 and 2048; any other is
+`Corrupt`. One listing is capped at 1,048,576 entries and 16 MiB of names and link
+targets, a directory extent at 64 MiB (`FileTooLarge`), a Rock Ridge name at 255
+bytes and a link target at 4096 (`Corrupt`).
+
 Tested against `xorriso` images: plain ISO 9660, `-R`, `-J`, `-e` UEFI El Torito,
 `--zisofs`, and (since 0.1.1) a Rock Ridge tree whose empty files and symlinks
 share one extent address, with a 250-character name and a long link target, and

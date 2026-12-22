@@ -6,36 +6,45 @@ All notable changes to lamfold-iso are documented here. The format is based on
 
 ## [Unreleased]
 
+### Breaking
+
+- A logical block size other than 512, 1024 or 2048 is `Corrupt("iso: bad logical
+  block size")`.
+- zisofs block sizes other than 32, 64 and 128 KiB are refused.
+- A Rock Ridge name over 255 bytes or a symlink target over 4096 bytes is
+  `Corrupt`.
+
 ### Added
 
-- **Relocated directories** (Rock Ridge `CL`, `PL` and `RE`), which
-  `genisoimage -R` writes for trees deeper than eight levels. The moved
-  directory was listed as an empty file in its place, and its contents were
-  missing from their paths. A `CL` record whose target doesn't name that
-  directory as its parent is refused as corrupt.
+- Relocated directories (Rock Ridge `CL`, `PL` and `RE`), which `genisoimage -R`
+  writes for trees deeper than eight levels. The moved directory was listed as an
+  empty file in its place, and its contents were missing from their paths. A `CL`
+  record whose target doesn't name that directory as its parent is `Corrupt`.
 
 ### Changed
 
-- `metadata` returns the permission bits of `PX` (`st_mode & 0o7777`). It was
-  always 0; it still is on a volume without Rock Ridge.
-- A logical block size other than 512, 1024 or 2048 is refused as corrupt.
-- A Rock Ridge name over 255 bytes or a symlink target over 4096 bytes is
-  refused as corrupt.
-- One directory listing is capped at 1,048,576 entries and 16 MiB of names and
-  link targets, and a directory extent at 64 MiB (`FileTooLarge`).
-- zisofs block sizes other than 32, 64 and 128 KiB are refused.
+- `Metadata::mode` is the permission bits of the Rock Ridge `PX` record
+  (`st_mode & 0o7777`), where it was always 0. It is still 0 on a volume without
+  Rock Ridge.
+- Use the crate with the `lamfold` release it ships with: `SubstrateCtx` no longer
+  has a `cache` field.
 
 ### Fixed
 
 - A zisofs2 file (`xorriso -zisofs version_2=on`) came back as its compressed
-  bytes. Reading it returns `Unsupported`, and `metadata` reports its real
-  length.
-- Records that share Rock Ridge continuation areas let a 616 KB image return
-  224 MB of names.
-- A 39 KB image could make `open` or `read_at` request 512 MiB or 1 GiB, which
-  aborts where the heap is smaller. A directory length is checked against the
-  volume and the cap before it is allocated.
+  bytes. Reading it is `Unsupported("iso: unsupported zisofs version or
+  algorithm")`, and `metadata` reports its real length.
 - A file with an extended attribute record read the record in place of its data.
+
+### Hardening
+
+- One directory listing is capped at 1,048,576 entries and 16 MiB of names and link
+  targets, and a directory extent at 64 MiB (`FileTooLarge`). Records that share
+  Rock Ridge continuation areas let a 616 KB image return 224 MB of names.
+- A directory length is checked against the volume and the cap before it is
+  allocated. A 39 KB image could make `open` or `read_at` request 512 MiB or 1 GiB,
+  which aborts where the heap is smaller. An allocation that fails is
+  `Io("iso: out of memory")`.
 
 ## [0.1.2] - 2026-10-15
 
