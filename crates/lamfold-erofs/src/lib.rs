@@ -4,7 +4,7 @@
 //! forward standard for immutable images — the metadata format **composefs**
 //! builds on for content-addressed OS and OCI images — so this frontend is where
 //! the lamfold stack meets the shepherd: read the metadata here, anchor trust in
-//! [`lamfold`]'s native fs-verity Merkle (`the lamfold design spec` §7).
+//! [`lamfold`]'s native fs-verity Merkle.
 //!
 //! Reads over a lamfold [`lamfold::BlockSource`] and implements
 //! [`lamfold::FoldFrontend`]; with a [`lamfold::MerkleVerifier`] in the

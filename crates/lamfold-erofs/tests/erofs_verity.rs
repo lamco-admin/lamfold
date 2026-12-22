@@ -1,8 +1,8 @@
 //! The shepherd, end to end: read EROFS file data through the frontend with a
 //! `MerkleVerifier` in the `SubstrateCtx`. Genuine media verifies; a single
 //! flipped byte on the medium is refused with `VerifyFailed` before any data is
-//! surfaced. This is the integrity differentiator (`the lamfold design spec` §7) exercised
-//! across the real L2↔L3 seam.
+//! surfaced. This exercises the integrity seam between the substrate and a
+//! frontend.
 
 #![cfg(feature = "verity")]
 

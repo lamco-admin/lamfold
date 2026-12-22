@@ -3,9 +3,9 @@
 [![Crates.io](https://img.shields.io/crates/v/lamfold-erofs.svg)](https://crates.io/crates/lamfold-erofs)
 [![Docs.rs](https://docs.rs/lamfold-erofs/badge.svg)](https://docs.rs/lamfold-erofs)
 [![CI](https://github.com/lamco-admin/lamfold/actions/workflows/ci.yml/badge.svg)](https://github.com/lamco-admin/lamfold/actions/workflows/ci.yml)
-[![Website](https://img.shields.io/badge/website-lamco.ai-blue.svg)](https://lamco.ai/products/lamboot/)
+[![Website](https://img.shields.io/badge/website-lamco.ai-blue.svg)](https://lamco.ai/open-source/lamboot-filesystems/lamfold-erofs/)
 
-> The EROFS frontend of the [`lamfold`](../lamfold) read-only media stack:
+> The EROFS frontend of the [`lamfold`](https://crates.io/crates/lamfold) read-only media stack:
 > Clean-room EROFS, compressed and uncompressed, **plus the shepherd**, the
 > fs-verity integrity story.
 
@@ -15,9 +15,10 @@ EROFS is the forward standard for immutable images, and the metadata format
 images, so this is where the lamfold stack meets the shepherd: read the
 metadata here, anchor trust in lamfold's native fs-verity Merkle.
 
-- **Website:** [LamBoot](https://lamco.ai/products/lamboot/), the bootloader lamfold is written for
+- **Website:** [lamfold-erofs on lamco.ai](https://lamco.ai/open-source/lamboot-filesystems/lamfold-erofs/), part of [LamBoot](https://lamco.ai/products/lamboot/), the bootloader lamfold is written for
 - **Documentation:** [docs.rs/lamfold-erofs](https://docs.rs/lamfold-erofs) and the [LamBoot docs](https://lamco.ai/products/lamboot/docs/)
 - **Repository:** [github.com/lamco-admin/lamfold](https://github.com/lamco-admin/lamfold)
+- **Changelog:** [CHANGELOG.md](https://github.com/lamco-admin/lamfold/blob/main/crates/lamfold-erofs/CHANGELOG.md)
 - **Company:** [Lamco Development LLC](https://lamco.ai/)
 
 ## Experimental layouts and the policy default
@@ -52,7 +53,7 @@ volume with a device table), `allow_compressed`, `allowed_algorithms`,
 | Metabox (`mkfs.erofs -m`): inodes whose nid has bit 63 set, kept in a regular file the superblock names that may itself be compressed | Read. Verified against 37 images from mkfs.erofs 1.9.4 and the `dev` branch; `fsck.erofs` of 1.9.4 extracts wrong data from them and that of `dev` agrees with the source tree on all but the ztailpacking ones, so the tree is the oracle. Xattrs are read where the volume keeps each area (inline entries with the inode, the shared area and long prefixes by the compat bits); a corpus image with xattrs in a metabox reads identical |
 | An image embedded at a byte offset of a larger source (the kernel's `fsoffset`) | Read through `Erofs::open_at(source, offset, policy)` and `OffsetSource`, a `BlockSource` window. All addressing is relative to the image, nothing outside it is read, and the offset is bounds-checked against the source. Verified with 67 real images embedded at five offsets in noise with a decoy magic, and 16 images from `mkfs.erofs --offset` (the other 20 that `dev` wrote there are invalid to its own `fsck.erofs` too) |
 | Unknown incompat features | Refused at open with `Unsupported` |
-| Extra devices (`--blobdev`, the device table): 4- and 8-byte chunk indexes with device ids, the unified address space | Read; the caller supplies each device with `Erofs::attach_device` (see `docs/DEVICES.md`). A file whose device wasn't supplied fails with `Unsupported`, never as zeros |
+| Extra devices (`--blobdev`, the device table): 4- and 8-byte chunk indexes with device ids, the unified address space | Read; the caller supplies each device with `Erofs::attach_device` (see [DEVICES.md](https://github.com/lamco-admin/lamfold/blob/main/crates/lamfold-erofs/docs/DEVICES.md)). A file whose device wasn't supplied fails with `Unsupported`, never as zeros |
 | Linux 7.2's hole pclusters in the legacy index (a HEAD with bit 14) | Read as zeros over the pcluster's range. SPEC-CONSISTENT, NOT TOOL-VERIFIED: No released erofs-utils writes them, the header says only that the pcluster "can also be regarded as a HOLE", and the tests use hand-built images and one real image with the bit set by hand. A zero-block count in a big pcluster's count entry stays `Corrupt` (the header defines no meaning for it) |
 
 Compressed files are read a pcluster at a time: A read decodes only the
@@ -109,24 +110,44 @@ allow only the algorithms it needs, shrink the decoded-pcluster cache, and cap
 the bytes one call may decode and the entries one listing may return.
 
 ```rust
+use lamfold::SliceSource;
 use lamfold_erofs::{AlgorithmSet, CompressionAlgorithm, Erofs, ReadPolicy};
 
-let policy = ReadPolicy::default()
-    .with_allowed_algorithms(AlgorithmSet::none().with(CompressionAlgorithm::Lz4))
-    .with_cache_bytes(2 << 20)
-    .with_max_decoded_bytes_per_call(64 << 20);
-# fn mount(src: lamfold::SliceSource<'_>, policy: ReadPolicy) -> lamfold::Result<()> {
-let fs = Erofs::open_with_policy(src, policy)?;
-# let _ = fs; Ok(()) }
+fn mount(image: &[u8]) -> lamfold::Result<Erofs<SliceSource<'_>>> {
+    let policy = ReadPolicy::default()
+        .with_allowed_algorithms(AlgorithmSet::none().with(CompressionAlgorithm::Lz4))
+        .with_cache_bytes(2 << 20)
+        .with_max_decoded_bytes_per_call(64 << 20);
+    Erofs::open_with_policy(SliceSource::new(image), policy)
+}
 ```
 
 ## Installation
 
 ```sh
-cargo add lamfold-erofs
+cargo add lamfold-erofs lamfold
 ```
 
-The `lz4` codec is on by default; enable `deflate`, `zstd` and `lzma` as needed.
+Open a volume over any `lamfold::BlockSource` (here, an image already in memory),
+list a directory, and read a file by path:
+
+```rust
+use lamfold::{read_dir_path, read_path, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold_erofs::Erofs;
+
+fn read_file(image: &[u8]) -> lamfold::Result<Vec<u8>> {
+    let mut cx = SubstrateCtx { verifier: &NoVerifier };
+    let mut fs = Erofs::open(SliceSource::new(image), &mut cx)?;
+    for entry in read_dir_path(&mut fs, &mut cx, "/")? {
+        println!("{}", entry.name);
+    }
+    read_path(&mut fs, &mut cx, "/etc/os-release")
+}
+```
+
+The minimum supported Rust version is 1.88. `std`, `verity` and `lz4` are on by default; `deflate`, `zstd` and `lzma` are opt-in. Without `std` the
+crate is `no_std` and needs `alloc`, which suits a bootloader or firmware build
+(`default-features = false`). The API is on [docs.rs](https://docs.rs/lamfold-erofs).
 
 ## The shepherd (integrity)
 
@@ -164,4 +185,6 @@ change to the read path should come with a fixture built by
 
 ## License
 
-MIT OR Apache-2.0, copyright Lamco Development LLC.
+MIT OR Apache-2.0, at your option, copyright Lamco Development LLC. The license
+texts are [LICENSE-MIT](https://github.com/lamco-admin/lamfold/blob/main/LICENSE-MIT) and
+[LICENSE-APACHE](https://github.com/lamco-admin/lamfold/blob/main/LICENSE-APACHE).

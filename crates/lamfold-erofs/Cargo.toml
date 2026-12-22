@@ -1,7 +1,6 @@
 # Copyright 2026 Lamco Development LLC — MIT OR Apache-2.0.
 # The EROFS frontend of the lamfold stack. Clean-roomed from the public EROFS
-# on-disk format (kernel erofs_fs.h is itself SPDX MIT); see NOTICE and
-# the lamfold design spec §4.
+# on-disk format (kernel erofs_fs.h is itself SPDX MIT); see NOTICE.
 
 [package]
 name = "lamfold-erofs"
