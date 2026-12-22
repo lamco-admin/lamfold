@@ -4,7 +4,7 @@ lamfold-udf is original Lamco Development work (MIT OR Apache-2.0), clean-roomed
 from the freely-available specifications:
 
   ECMA-167 (Volume and File Structure for Write-Once and Rewritable Media)
-  OSTA Universal Disk Format (UDF) 1.02
+  OSTA Universal Disk Format (UDF) specification, revisions 1.02 to 2.01
 
 Permissive implementations consulted ONLY as architecture references and as test
 oracles (never copied):

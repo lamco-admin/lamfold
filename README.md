@@ -14,7 +14,7 @@ structure it reads. Authoritative spec: `the lamfold design spec`.
 | ----- | ---- | ------ |
 | [`crates/lamfold`](crates/lamfold) | **substrate core** — codec registry (deflate/lz4/zstd/xz/lzo), immutable-block cache, bounded zero-copy parse + read-cap, `FoldFrontend` trait, the shepherd (`Verifier` seam + native fs-verity Merkle) | ✅ substrate + shepherd (21 tests) |
 | [`crates/lamfold-iso`](crates/lamfold-iso) | **optical frontend** — ISO9660 + Rock Ridge + Joliet + El Torito + zisofs | ✅ complete |
-| [`crates/lamfold-udf`](crates/lamfold-udf) | **UDF frontend**: ECMA-167, OSTA UDF 1.02 to 2.01 read | ✅ complete (real mkudffs 1.02 and 2.01 images) |
+| [`crates/lamfold-udf`](crates/lamfold-udf) | **UDF frontend**: ECMA-167 and OSTA UDF read, single physical partition | ✅ mkudffs and genisoimage volumes; sparable, VAT and metadata partitions refused |
 | [`crates/lamfold-squash`](crates/lamfold-squash) | **compressed frontend** — SquashFS 4.0 (gzip/xz/zstd/lz4/lzo), the live-ISO root | ✅ complete (real mksquashfs image) |
 | [`crates/lamfold-erofs`](crates/lamfold-erofs) | **forward-standard frontend** — EROFS (uncompressed) + the shepherd (fs-verity block gating) | ✅ complete (real mkfs.erofs image) |
 | [`crates/lamfold-cramfs`](crates/lamfold-cramfs) | **legacy compressed frontend** — cramfs (per-page zlib) | ✅ complete (real mkcramfs image) |
