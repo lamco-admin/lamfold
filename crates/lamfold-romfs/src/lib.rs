@@ -6,8 +6,8 @@
 //! a big-endian chain of 16-byte-aligned file headers.
 //!
 //! Reads over a lamfold [`lamfold::BlockSource`] and implements
-//! [`lamfold::FoldFrontend`]; composes through `dispatch_fs_over_source` like
-//! every other frontend.
+//! [`lamfold::FoldFrontend`]; composes with the
+//! other lamfold frontends.
 //!
 //! Scope: the full romfs read path — header, the directory next-chain, regular
 //! files, and symlinks (`read_link`). romfs has no compression, owners, or
