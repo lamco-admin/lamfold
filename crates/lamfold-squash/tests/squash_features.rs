@@ -54,7 +54,11 @@ fn manifest_of(img: &[u8]) -> BTreeMap<String, String> {
             assert_eq!(fs.lookup(dir, &e.name, cx).unwrap(), Some(e.node), "{path}");
             let md = fs.metadata(e.node, cx).unwrap();
             assert_eq!(md.kind, e.kind, "{path}");
-            assert_eq!(md.mode & !0o7777, 0, "{path}: Metadata::mode is permissions only");
+            assert_eq!(
+                md.mode & !0o7777,
+                0,
+                "{path}: Metadata::mode is permissions only"
+            );
             let kind = match fs.attributes(e.node).unwrap().mode & 0o170_000 {
                 0o040_000 => 'd',
                 0o100_000 => '-',
