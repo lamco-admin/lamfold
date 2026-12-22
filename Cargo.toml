@@ -32,7 +32,7 @@ homepage = "https://lamco.ai/products/lamboot/"
 
 [workspace.dependencies]
 # --- the substrate core (internal member; frontends depend on it) ---
-lamfold = { path = "crates/lamfold", version = "0.1.5", default-features = false } # caret ^0.1.5: lamfold-cpio 0.1.2 needs the substrate's decode_stream; each republished frontend takes the new floor, already-published ones keep theirs and still resolve forward
+lamfold = { path = "crates/lamfold", version = "0.2.0", default-features = false } # caret ^0.2.0: the breaking substrate release, so every frontend moves with it
 
 # --- L2 parse substrate ---
 # Every dependency below is a minimum at the version in the Debian archive

@@ -84,7 +84,7 @@ dependencies = [
 
 [[package]]
 name = "lamfold"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "lz4_flex",
  "lzma-rust2",
@@ -97,7 +97,7 @@ dependencies = [
 
 [[package]]
 name = "lamfold-cpio"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "cpio_reader",
  "lamfold",
@@ -105,14 +105,14 @@ dependencies = [
 
 [[package]]
 name = "lamfold-cramfs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "lamfold",
 ]
 
 [[package]]
 name = "lamfold-erofs"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "lamfold",
  "ruzstd",
@@ -121,21 +121,21 @@ dependencies = [
 
 [[package]]
 name = "lamfold-iso"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "lamfold",
 ]
 
 [[package]]
 name = "lamfold-romfs"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "lamfold",
 ]
 
 [[package]]
 name = "lamfold-squash"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "lamfold",
  "ruzstd",
@@ -144,7 +144,7 @@ dependencies = [
 
 [[package]]
 name = "lamfold-udf"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "lamfold",
 ]
