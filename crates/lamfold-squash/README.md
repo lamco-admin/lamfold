@@ -12,7 +12,6 @@ Reads over a `lamfold::BlockSource` and implements `lamfold::FoldFrontend`, so i
 composes through LamBoot's `dispatch_fs_over_source`, including recursively over
 a file inside another volume. SquashFS is the root filesystem inside almost every
 Linux live ISO, so this frontend reads the live root straight out of an ISO.
-Spec: `the lamfold design spec` §4.
 
 - **Website:** [LamBoot](https://lamco.ai/products/lamboot/), the bootloader lamfold is written for
 - **Documentation:** [docs.rs/lamfold-squash](https://docs.rs/lamfold-squash) and the [LamBoot docs](https://lamco.ai/products/lamboot/docs/)
@@ -90,13 +89,13 @@ before the offset is read. Finding the offset is up to the caller.
 A listing that holds `.`, `..`, a name with `/` or NUL, a name over 256 bytes or
 one name twice is `Corrupt`. A name that isn't UTF-8 is shown with U+FFFD in
 place of the bytes that aren't. Symlinks are followed by lamfold's resolver,
-which stops after 16.
+which stops after 40, as Linux does.
 
 A volume can't describe a directory loop: A subdirectory's inode has to be
 written before its parent's, which a writer can't help doing, and `read_dir`
 refuses a listing that holds one directory twice. Two different directories
 that list the same one are read, since telling would take a memory of what was
-asked before. A node id is the inode, so a caller that walks a whole volume and
+asked before. A node id is made from the inode's location and the entry's type, so a caller that walks a whole volume and
 keeps the ids it has visited sees the second listing and can stop there. Without
 that, a crafted image can give a walker a number of paths that doubles with each
 level.
