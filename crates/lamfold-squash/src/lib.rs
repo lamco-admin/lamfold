@@ -2,9 +2,8 @@
 //!
 //! Clean-room SquashFS 4.0 reader. SquashFS is the root filesystem inside almost
 //! every Linux live ISO, so this frontend is the *recursion payoff*: mounted over
-//! a file-inside-an-ISO (`FileBlockSource`) via `dispatch_fs_over_source`, it
-//! reads the live root directly — the `lamoptical` + boot-from-ISO + read-the-root
-//! convergence (`the lamfold design spec` §9).
+//! a file inside an ISO (the `lamfold-iso` frontend, through a `BlockSource` over
+//! that file), it reads the live root directly.
 //!
 //! Reads over a lamfold [`lamfold::BlockSource`] and implements
 //! [`lamfold::FoldFrontend`]; all decompression (gzip/xz/zstd/lz4/lzo) goes

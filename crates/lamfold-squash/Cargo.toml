@@ -1,6 +1,6 @@
 # Copyright 2026 Lamco Development LLC — MIT OR Apache-2.0.
 # The SquashFS frontend of the lamfold stack. Clean-roomed from the public
-# SquashFS on-disk format; see NOTICE and the lamfold design spec §4.
+# SquashFS on-disk format; see NOTICE.
 
 [package]
 name = "lamfold-squash"

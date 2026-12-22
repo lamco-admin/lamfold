@@ -3,19 +3,20 @@
 [![Crates.io](https://img.shields.io/crates/v/lamfold-squash.svg)](https://crates.io/crates/lamfold-squash)
 [![Docs.rs](https://docs.rs/lamfold-squash/badge.svg)](https://docs.rs/lamfold-squash)
 [![CI](https://github.com/lamco-admin/lamfold/actions/workflows/ci.yml/badge.svg)](https://github.com/lamco-admin/lamfold/actions/workflows/ci.yml)
-[![Website](https://img.shields.io/badge/website-lamco.ai-blue.svg)](https://lamco.ai/products/lamboot/)
+[![Website](https://img.shields.io/badge/website-lamco.ai-blue.svg)](https://lamco.ai/open-source/lamboot-filesystems/lamfold-squash/)
 
-> The SquashFS frontend of the [`lamfold`](../lamfold) read-only media stack:
+> The SquashFS frontend of the [`lamfold`](https://crates.io/crates/lamfold) read-only media stack:
 > Clean-room SquashFS 4.0 (gzip, xz, zstd, lz4, lzo).
 
 Reads over a `lamfold::BlockSource` and implements `lamfold::FoldFrontend`, so it
-composes through LamBoot's `dispatch_fs_over_source`, including recursively over
+composes with the other lamfold frontends, including recursively over
 a file inside another volume. SquashFS is the root filesystem inside almost every
 Linux live ISO, so this frontend reads the live root straight out of an ISO.
 
-- **Website:** [LamBoot](https://lamco.ai/products/lamboot/), the bootloader lamfold is written for
+- **Website:** [lamfold-squash on lamco.ai](https://lamco.ai/open-source/lamboot-filesystems/lamfold-squash/), part of [LamBoot](https://lamco.ai/products/lamboot/), the bootloader lamfold is written for
 - **Documentation:** [docs.rs/lamfold-squash](https://docs.rs/lamfold-squash) and the [LamBoot docs](https://lamco.ai/products/lamboot/docs/)
 - **Repository:** [github.com/lamco-admin/lamfold](https://github.com/lamco-admin/lamfold)
+- **Changelog:** [CHANGELOG.md](https://github.com/lamco-admin/lamfold/blob/main/crates/lamfold-squash/CHANGELOG.md)
 - **Company:** [Lamco Development LLC](https://lamco.ai/)
 
 ## What it reads
@@ -186,8 +187,29 @@ misreading.
 ## Installation
 
 ```sh
-cargo add lamfold-squash
+cargo add lamfold-squash lamfold
 ```
+
+Open a volume over any `lamfold::BlockSource` (here, an image already in memory),
+list a directory, and read a file by path:
+
+```rust
+use lamfold::{read_dir_path, read_path, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold_squash::SquashFs;
+
+fn read_file(image: &[u8]) -> lamfold::Result<Vec<u8>> {
+    let mut cx = SubstrateCtx { verifier: &NoVerifier };
+    let mut fs = SquashFs::open(SliceSource::new(image), &mut cx)?;
+    for entry in read_dir_path(&mut fs, &mut cx, "/")? {
+        println!("{}", entry.name);
+    }
+    read_path(&mut fs, &mut cx, "/etc/os-release")
+}
+```
+
+The minimum supported Rust version is 1.88. `std`, `gzip`, `xz`, `zstd`, `lz4` and `lzo` are on by default (see Compression features above). Without `std` the
+crate is `no_std` and needs `alloc`, which suits a bootloader or firmware build
+(`default-features = false`). The API is on [docs.rs](https://docs.rs/lamfold-squash).
 
 ## Clean-room posture
 
@@ -217,4 +239,6 @@ change to the read path should come with a fixture built by a real tool
 
 ## License
 
-MIT OR Apache-2.0, copyright Lamco Development LLC.
+MIT OR Apache-2.0, at your option, copyright Lamco Development LLC. The license
+texts are [LICENSE-MIT](https://github.com/lamco-admin/lamfold/blob/main/LICENSE-MIT) and
+[LICENSE-APACHE](https://github.com/lamco-admin/lamfold/blob/main/LICENSE-APACHE).
