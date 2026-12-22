@@ -11,7 +11,7 @@
 Reads over a `lamfold::BlockSource` and implements `lamfold::FoldFrontend`, so an
 initramfs reads through LamBoot's `dispatch_fs_over_source` like a filesystem.
 cpio is a flat `(header, path, data)` stream; this frontend folds it into a
-directory tree. Spec: `the lamfold design spec` §4.
+directory tree.
 
 - **Website:** [LamBoot](https://lamco.ai/products/lamboot/), the bootloader lamfold is written for
 - **Documentation:** [docs.rs/lamfold-cpio](https://docs.rs/lamfold-cpio) and the [LamBoot docs](https://lamco.ai/products/lamboot/docs/)
@@ -26,7 +26,7 @@ directory tree. Spec: `the lamfold design spec` §4.
 | **Hard links** (newc stores the data once, on the last link) | Every link reads the data |
 | **CRC archives** (`070702`) | Regular files' checksums verified |
 | **odc and old binary archives** (single archive, through `cpio_reader`) | Read |
-| Tree construction (explicit and path-implied directories; a symlink in the middle of a record name is followed, as the kernel does while unpacking), regular files as zero-copy views, symlinks via `read_link` | Read |
+| Tree construction (explicit and path-implied directories; a symlink in the middle of a record name is followed and a `..` is the parent, stopping at the root, as the kernel does while unpacking), regular files as zero-copy views, symlinks via `read_link` | Read |
 | **A compressed archive in the chain** (gzip, zstd, xz, legacy `.lzma` and LZ4 legacy frames from `lz4 -l`, what the kernel accepts) | Decoded with `lamfold::decode_stream`, and the archives inside folded in (0.1.2) |
 | A bzip2 or LZO (lzop) archive | Refused: `Unsupported("stream_bzip2")`, `Unsupported("stream_lzo")` |
 | A compressed archive inside a decompressed one | Refused as corrupt, as the kernel does |
