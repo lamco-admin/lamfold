@@ -15,7 +15,7 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-homepage.workspace = true
+homepage = "https://lamco.ai/open-source/lamboot-filesystems/lamfold-iso/"
 documentation = "https://docs.rs/lamfold-iso"
 include = [
     "src/**/*.rs",
