@@ -3,19 +3,20 @@
 [![Crates.io](https://img.shields.io/crates/v/lamfold-cpio.svg)](https://crates.io/crates/lamfold-cpio)
 [![Docs.rs](https://docs.rs/lamfold-cpio/badge.svg)](https://docs.rs/lamfold-cpio)
 [![CI](https://github.com/lamco-admin/lamfold/actions/workflows/ci.yml/badge.svg)](https://github.com/lamco-admin/lamfold/actions/workflows/ci.yml)
-[![Website](https://img.shields.io/badge/website-lamco.ai-blue.svg)](https://lamco.ai/products/lamboot/)
+[![Website](https://img.shields.io/badge/website-lamco.ai-blue.svg)](https://lamco.ai/open-source/lamboot-filesystems/lamfold-cpio/)
 
-> The initramfs and cpio frontend of the [`lamfold`](../lamfold) read-only media
+> The initramfs and cpio frontend of the [`lamfold`](https://crates.io/crates/lamfold) read-only media
 > stack.
 
 Reads over a `lamfold::BlockSource` and implements `lamfold::FoldFrontend`, so an
-initramfs reads through LamBoot's `dispatch_fs_over_source` like a filesystem.
+initramfs reads like a filesystem.
 cpio is a flat `(header, path, data)` stream; this frontend folds it into a
 directory tree.
 
-- **Website:** [LamBoot](https://lamco.ai/products/lamboot/), the bootloader lamfold is written for
+- **Website:** [lamfold-cpio on lamco.ai](https://lamco.ai/open-source/lamboot-filesystems/lamfold-cpio/), part of [LamBoot](https://lamco.ai/products/lamboot/), the bootloader lamfold is written for
 - **Documentation:** [docs.rs/lamfold-cpio](https://docs.rs/lamfold-cpio) and the [LamBoot docs](https://lamco.ai/products/lamboot/docs/)
 - **Repository:** [github.com/lamco-admin/lamfold](https://github.com/lamco-admin/lamfold)
+- **Changelog:** [CHANGELOG.md](https://github.com/lamco-admin/lamfold/blob/main/crates/lamfold-cpio/CHANGELOG.md)
 - **Company:** [Lamco Development LLC](https://lamco.ai/)
 
 ## What it reads
@@ -54,8 +55,29 @@ it is refused instead of read.
 ## Installation
 
 ```sh
-cargo add lamfold-cpio
+cargo add lamfold-cpio lamfold
 ```
+
+Open an initramfs over any `lamfold::BlockSource` (here, an image already in memory),
+list a directory, and read a file by path:
+
+```rust
+use lamfold::{read_dir_path, read_path, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold_cpio::Cpio;
+
+fn read_file(image: &[u8]) -> lamfold::Result<Vec<u8>> {
+    let mut cx = SubstrateCtx { verifier: &NoVerifier };
+    let mut fs = Cpio::open(SliceSource::new(image), &mut cx)?;
+    for entry in read_dir_path(&mut fs, &mut cx, "/")? {
+        println!("{}", entry.name);
+    }
+    read_path(&mut fs, &mut cx, "/init")
+}
+```
+
+The minimum supported Rust version is 1.88. `std`, `gzip`, `zstd`, `xz` and `lz4` are on by default (see Features above). Without `std` the
+crate is `no_std` and needs `alloc`, which suits a bootloader or firmware build
+(`default-features = false`). The API is on [docs.rs](https://docs.rs/lamfold-cpio).
 
 ## Reuse
 
@@ -81,4 +103,6 @@ change to the read path should come with a GNU cpio fixture
 
 ## License
 
-MIT OR Apache-2.0, copyright Lamco Development LLC.
+MIT OR Apache-2.0, at your option, copyright Lamco Development LLC. The license
+texts are [LICENSE-MIT](https://github.com/lamco-admin/lamfold/blob/main/LICENSE-MIT) and
+[LICENSE-APACHE](https://github.com/lamco-admin/lamfold/blob/main/LICENSE-APACHE).

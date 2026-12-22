@@ -1,6 +1,6 @@
 # Copyright 2026 Lamco Development LLC — MIT OR Apache-2.0.
 # The cpio/initramfs frontend of the lamfold stack. Reuses the permissive
-# `cpio_reader` parser; see NOTICE and the lamfold design spec §4.
+# `cpio_reader` parser; see NOTICE.
 
 [package]
 name = "lamfold-cpio"

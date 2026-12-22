@@ -6,7 +6,7 @@
 //! microcode, then the main one), and this frontend reads every newc and CRC
 //! archive in such a chain, as the kernel unpacks them, into one directory
 //! tree presented through [`lamfold::FoldFrontend`], so an initramfs reads
-//! through the same `dispatch_fs_over_source` path as a real filesystem.
+//! like a real filesystem.
 //!
 //! Scope: chained newc and CRC archives (parsed here, since the parser has to
 //! know where each archive ends), single odc and old binary archives (through
