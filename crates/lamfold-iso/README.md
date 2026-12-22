@@ -3,19 +3,19 @@
 [![Crates.io](https://img.shields.io/crates/v/lamfold-iso.svg)](https://crates.io/crates/lamfold-iso)
 [![Docs.rs](https://docs.rs/lamfold-iso/badge.svg)](https://docs.rs/lamfold-iso)
 [![CI](https://github.com/lamco-admin/lamfold/actions/workflows/ci.yml/badge.svg)](https://github.com/lamco-admin/lamfold/actions/workflows/ci.yml)
-[![Website](https://img.shields.io/badge/website-lamco.ai-blue.svg)](https://lamco.ai/products/lamboot/)
+[![Website](https://img.shields.io/badge/website-lamco.ai-blue.svg)](https://lamco.ai/open-source/lamboot-filesystems/lamfold-iso/)
 
-> The optical frontend of the [`lamfold`](../lamfold) read-only media stack:
+> The optical frontend of the [`lamfold`](https://crates.io/crates/lamfold) read-only media stack:
 > Clean-room ISO 9660 with Rock Ridge, Joliet, El Torito and zisofs.
 
 Reads over a `lamfold::BlockSource` and implements `lamfold::FoldFrontend`, so it
-composes through LamBoot's `dispatch_fs_over_source`, including recursively over
-a file inside another volume (an `.iso` inside a partition). Supersedes the
-earlier `lamoptical` scaffold.
+composes with the other lamfold frontends, including recursively over
+a file inside another volume (an `.iso` inside a partition).
 
-- **Website:** [LamBoot](https://lamco.ai/products/lamboot/), the bootloader lamfold is written for
+- **Website:** [lamfold-iso on lamco.ai](https://lamco.ai/open-source/lamboot-filesystems/lamfold-iso/), part of [LamBoot](https://lamco.ai/products/lamboot/), the bootloader lamfold is written for
 - **Documentation:** [docs.rs/lamfold-iso](https://docs.rs/lamfold-iso) and the [LamBoot docs](https://lamco.ai/products/lamboot/docs/)
 - **Repository:** [github.com/lamco-admin/lamfold](https://github.com/lamco-admin/lamfold)
+- **Changelog:** [CHANGELOG.md](https://github.com/lamco-admin/lamfold/blob/main/crates/lamfold-iso/CHANGELOG.md)
 - **Company:** [Lamco Development LLC](https://lamco.ai/)
 
 ## What it reads
@@ -49,8 +49,29 @@ by the image are capped.
 ## Installation
 
 ```sh
-cargo add lamfold-iso
+cargo add lamfold-iso lamfold
 ```
+
+Open a volume over any `lamfold::BlockSource` (here, an image already in memory),
+list a directory, and read a file by path:
+
+```rust
+use lamfold::{read_dir_path, read_path, FoldFrontend, NoVerifier, SliceSource, SubstrateCtx};
+use lamfold_iso::Iso9660;
+
+fn read_file(image: &[u8]) -> lamfold::Result<Vec<u8>> {
+    let mut cx = SubstrateCtx { verifier: &NoVerifier };
+    let mut fs = Iso9660::open(SliceSource::new(image), &mut cx)?;
+    for entry in read_dir_path(&mut fs, &mut cx, "/")? {
+        println!("{}", entry.name);
+    }
+    read_path(&mut fs, &mut cx, "/boot/vmlinuz")
+}
+```
+
+The minimum supported Rust version is 1.88. `std` and `zisofs` are on by default. `zisofs` reads zisofs files through the substrate's deflate codec. Without `std` the
+crate is `no_std` and needs `alloc`, which suits a bootloader or firmware build
+(`default-features = false`). The API is on [docs.rs](https://docs.rs/lamfold-iso).
 
 ## Clean-room posture
 
@@ -75,4 +96,6 @@ change to the read path should come with an `xorriso` fixture
 
 ## License
 
-MIT OR Apache-2.0, copyright Lamco Development LLC.
+MIT OR Apache-2.0, at your option, copyright Lamco Development LLC. The license
+texts are [LICENSE-MIT](https://github.com/lamco-admin/lamfold/blob/main/LICENSE-MIT) and
+[LICENSE-APACHE](https://github.com/lamco-admin/lamfold/blob/main/LICENSE-APACHE).

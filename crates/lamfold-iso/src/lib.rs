@@ -3,9 +3,8 @@
 //! Clean-room ISO9660 / ECMA-119 reader (the base), with Rock Ridge, Joliet,
 //! El Torito, and zisofs layered on separately. Reads over a lamfold
 //! [`lamfold::BlockSource`] and implements [`lamfold::FoldFrontend`], so it
-//! composes through LamBoot's `dispatch_fs_over_source` — including recursively,
-//! over a file inside another volume. Supersedes the earlier `lamoptical`
-//! scaffold. See `the lamfold design spec` §4.
+//! composes with the other lamfold frontends, including recursively over a file
+//! inside another volume.
 //!
 //! Derived only from public specifications (ECMA-119, IEEE P1281/P1282, the El
 //! Torito spec) and permissive references (see `NOTICE`); no GPL implementation

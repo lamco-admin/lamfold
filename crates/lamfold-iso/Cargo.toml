@@ -1,7 +1,7 @@
 # Copyright 2026 Lamco Development LLC — MIT OR Apache-2.0.
 # The optical frontend (ISO9660 + Rock Ridge/Joliet/El Torito/zisofs) of the
 # lamfold stack. Clean-roomed from ECMA-119 / IEEE P1281+P1282 / El Torito; see
-# NOTICE and the lamfold design spec §4. Supersedes `lamoptical`.
+# NOTICE.
 
 [package]
 name = "lamfold-iso"
