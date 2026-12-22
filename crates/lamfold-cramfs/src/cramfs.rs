@@ -8,7 +8,6 @@
 //! zlib-compressed pages.
 
 use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
 
 use lamfold::{
@@ -20,6 +19,24 @@ const MAGIC: u32 = 0x28CD_3D45;
 const ROOT_INODE_OFF: u64 = 64;
 const PAGE: u64 = 4096;
 const FLAG_EXT_BLOCK_POINTERS: u32 = 0x0000_0800;
+/// Flags that don't change how this reader has to parse: the low byte, holes,
+/// wrong signature and shifted root offset. `cramfs_fs.h` says a reader refuses
+/// any flag it doesn't know, because the layout may differ.
+const SUPPORTED_FLAGS: u32 = 0x0000_00FF | 0x0000_0100 | 0x0000_0200 | 0x0000_0400;
+
+/// A zero-filled buffer of an image-declared, already capped length.
+fn zeroed(len: usize) -> Result<Vec<u8>> {
+    // Filled a chunk at a time: `resize` writes byte by byte under fuzzer
+    // instrumentation, which slows a directory walk several times over.
+    const ZEROS: [u8; 512] = [0; 512];
+    let mut v = Vec::new();
+    v.try_reserve_exact(len)
+        .map_err(|_| FoldError::Io("cramfs: out of memory"))?;
+    while v.len() < len {
+        v.extend_from_slice(&ZEROS[..(len - v.len()).min(ZEROS.len())]);
+    }
+    Ok(v)
+}
 
 struct CrInode {
     mode: u16,
@@ -75,7 +92,7 @@ impl<S: BlockSource> Cramfs<S> {
         // Block index: One u32 end-offset per page, and a page starts where the
         // one before it ends. Only the window's entries are read.
         let from = first.saturating_sub(1);
-        let mut idx = vec![0u8; (last - from + 1) as usize * 4];
+        let mut idx = zeroed((last - from + 1) as usize * 4)?;
         self.src.read_at(inode.data_off + from * 4, &mut idx)?;
         let (entries, _) = idx.as_chunks::<4>();
         let mut ends = entries.iter().map(|&e| u64::from(u32::from_le_bytes(e)));
@@ -93,7 +110,10 @@ impl<S: BlockSource> Cramfs<S> {
             let skip = (off + filled as u64 - page_off) as usize;
             let take = (page_len - skip).min(window - filled);
             let out = &mut buf[filled..filled + take];
-            if end <= start {
+            if end < start {
+                return Err(FoldError::Corrupt("cramfs: block pointer runs backward"));
+            }
+            if end == start {
                 // a hole: the page is all zeros
                 out.fill(0);
             } else {
@@ -102,7 +122,7 @@ impl<S: BlockSource> Cramfs<S> {
                 if end > self.src.len() {
                     return Err(FoldError::Corrupt("cramfs: block past end of image"));
                 }
-                let mut comp = vec![0u8; checked_block_len(end - start)?];
+                let mut comp = zeroed(checked_block_len(end - start)?)?;
                 self.src.read_at(start, &mut comp)?;
                 let data = decode(Codec::Zlib, &comp, page_len)?;
                 // The inode's size is a claim, so `skip` may lie past the data.
@@ -153,6 +173,9 @@ impl<S: BlockSource> FoldFrontend<S> for Cramfs<S> {
                 "cramfs: EXT_BLOCK_POINTERS extension",
             ));
         }
+        if flags & !SUPPORTED_FLAGS != 0 {
+            return Err(FoldError::Unsupported("cramfs: unknown superblock flags"));
+        }
         Ok(Cramfs { src })
     }
 
@@ -183,14 +206,21 @@ impl<S: BlockSource> FoldFrontend<S> for Cramfs<S> {
         let mut p = inode.data_off;
         while p < end {
             let child = self.parse_inode(p)?;
-            let mut name = vec![0u8; child.namelen];
+            let mut name = zeroed(child.namelen)?;
             self.src.read_at(p + 12, &mut name)?;
             let name = name.split(|&b| b == 0).next().unwrap_or(&name);
-            out.push(DirEntry {
-                name: String::from_utf8_lossy(name).into_owned(),
-                node: p,
-                kind: Self::kind(child.mode),
-            });
+            if name.contains(&b'/') {
+                return Err(FoldError::Corrupt("cramfs: slash in a name"));
+            }
+            if !matches!(name, b"" | b"." | b"..") {
+                out.try_reserve(1)
+                    .map_err(|_| FoldError::Io("cramfs: out of memory"))?;
+                out.push(DirEntry {
+                    name: String::from_utf8_lossy(name).into_owned(),
+                    node: p,
+                    kind: Self::kind(child.mode),
+                });
+            }
             p += 12 + child.namelen as u64;
         }
         Ok(out)
@@ -224,7 +254,7 @@ impl<S: BlockSource> FoldFrontend<S> for Cramfs<S> {
         if Self::kind(inode.mode) != FileKind::Symlink {
             return Ok(None);
         }
-        let mut target = vec![0u8; checked_full_read_len(inode.size)?];
+        let mut target = zeroed(checked_full_read_len(inode.size)?)?;
         let n = self.read_pages(&inode, 0, &mut target)?;
         target.truncate(n);
         Ok(Some(target))

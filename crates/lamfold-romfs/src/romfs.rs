@@ -7,12 +7,11 @@
 //! padded to 16, then the file data. Everything is big-endian and uncompressed.
 
 use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
 
 use lamfold::{
-    checked_full_read_len, BlockSource, DirEntry, FileKind, FoldError, FoldFrontend, Metadata,
-    NodeId, Result, SubstrateCtx,
+    BlockSource, DirEntry, FileKind, FoldError, FoldFrontend, Metadata, NodeId, Result,
+    SubstrateCtx,
 };
 
 const MAGIC: &[u8; 8] = b"-rom1fs-";
@@ -20,6 +19,13 @@ const MAX_NAME: usize = 256;
 /// genromfs writes a hard link to a non-link header, so one hop is normal;
 /// a longer chain is corrupt (and might be a loop).
 const MAX_LINK_HOPS: usize = 8;
+/// A symlink target is a path, and `PATH_MAX` on Linux is 4096. The header's
+/// size field would otherwise size the allocation.
+const MAX_SYMLINK: u64 = 4096;
+/// The most headers one directory listing returns, as in `lamfold-erofs`.
+const MAX_DIR_ENTRIES: u64 = 1 << 20;
+/// The top bit of the type nibble in `next`.
+const EXEC: u32 = 8;
 
 // file types (low 3 bits of `next`); devices/fifo/socket (4..=7) fall
 // through to FileKind::Other. A hard link (0) names its target's header in
@@ -32,6 +38,7 @@ const FT_SYMLINK: u32 = 3;
 struct Header {
     next_off: u64,
     ftype: u32,
+    executable: bool,
     info: u64,
     size: u64,
     name: String,
@@ -50,11 +57,12 @@ impl<S: BlockSource> Romfs<S> {
         if avail < 16 {
             return Err(FoldError::Corrupt("romfs: truncated header"));
         }
-        let mut win = vec![0u8; avail as usize];
-        self.src.read_at(off, &mut win)?;
-        let next_raw = be_u32(&win, 0)?;
-        let info = u64::from(be_u32(&win, 4)?);
-        let size = u64::from(be_u32(&win, 8)?);
+        let mut buf = [0u8; 16 + MAX_NAME];
+        let win = &mut buf[..avail as usize];
+        self.src.read_at(off, win)?;
+        let next_raw = be_u32(win, 0)?;
+        let info = u64::from(be_u32(win, 4)?);
+        let size = u64::from(be_u32(win, 8)?);
         let name_bytes = &win[16..];
         let nul = name_bytes
             .iter()
@@ -64,6 +72,7 @@ impl<S: BlockSource> Romfs<S> {
         Ok(Header {
             next_off: u64::from(next_raw & 0xFFFF_FFF0),
             ftype: next_raw & 7,
+            executable: next_raw & EXEC != 0,
             info,
             size,
             data_off: off + 16 + align16(nul + 1) as u64,
@@ -82,6 +91,58 @@ impl<S: BlockSource> Romfs<S> {
             off = h.info;
         }
         Err(FoldError::Corrupt("romfs: hard link chain too long"))
+    }
+
+    /// The offset the header at `off` links to; 0 ends the chain.
+    fn next_header(&mut self, off: u64) -> Result<u64> {
+        if self.src.len().saturating_sub(off) < 16 {
+            return Err(FoldError::Corrupt("romfs: truncated header"));
+        }
+        let mut raw = [0u8; 4];
+        self.src.read_at(off, &mut raw)?;
+        Ok(u64::from(u32::from_be_bytes(raw) & 0xFFFF_FFF0))
+    }
+
+    /// Follow the chain from `first` to its end without collecting anything, so
+    /// a chain that loops or is too long is refused before the listing grows.
+    /// Brent's cycle detection: Constant memory, and a loop costs a small
+    /// multiple of its own length however large the image is.
+    fn check_chain(&mut self, first: u64) -> Result<()> {
+        let too_long = |count| FoldError::FileTooLarge {
+            size: count,
+            max: MAX_DIR_ENTRIES,
+        };
+        let (mut mark, mut o) = (first, first);
+        let (mut power, mut lap, mut count) = (1u64, 0u64, 0u64);
+        while o != 0 {
+            o = self.next_header(o)?;
+            count += 1;
+            lap += 1;
+            if o == mark && o != 0 {
+                return Err(FoldError::Corrupt("romfs: directory chain loops"));
+            }
+            // Brent finds any loop of up to `MAX_DIR_ENTRIES` headers within
+            // three times that many steps.
+            if count > 3 * MAX_DIR_ENTRIES {
+                return Err(too_long(count));
+            }
+            if lap == power {
+                mark = o;
+                power *= 2;
+                lap = 0;
+            }
+        }
+        if count > MAX_DIR_ENTRIES {
+            return Err(too_long(count));
+        }
+        Ok(())
+    }
+
+    /// Permission bits. The format records the type and an executable flag
+    /// and no permissions, so the rest is read for all, write for the owner.
+    fn mode(h: &Header) -> u32 {
+        let perm = if h.ftype == FT_SYMLINK { 0o777 } else { 0o644 };
+        perm | if h.executable { 0o111 } else { 0 }
     }
 
     fn kind(ftype: u32) -> FileKind {
@@ -151,21 +212,15 @@ impl<S: BlockSource> FoldFrontend<S> for Romfs<S> {
             return Err(FoldError::NotDirectory);
         }
         let mut out = Vec::new();
-        // Headers are at least 16 bytes apart, so a chain with more links than
-        // that has revisited one. A fixed bound would let a cyclic `next` cost a
-        // million reads per listing, and `lookup` lists the directory each time.
-        let max_links = self.src.len() / 16;
         let mut o = head.info; // first child header
-        let mut links = 0u64;
+        self.check_chain(o)?;
         while o != 0 {
-            if links > max_links {
-                return Err(FoldError::Corrupt("romfs: directory chain loops"));
-            }
-            links += 1;
             let h = self.read_header(o)?;
             if h.name != "." && h.name != ".." {
                 // A hard link stands for its target: Same node, same data.
                 let (node, target) = self.resolved_header(o)?;
+                out.try_reserve(1)
+                    .map_err(|_| FoldError::Io("romfs: out of memory"))?;
                 out.push(DirEntry {
                     name: h.name,
                     node,
@@ -182,7 +237,7 @@ impl<S: BlockSource> FoldFrontend<S> for Romfs<S> {
         Ok(Metadata {
             kind: Self::kind(h.ftype),
             size: h.size,
-            mode: 0,
+            mode: Self::mode(&h),
         })
     }
 
@@ -210,8 +265,17 @@ impl<S: BlockSource> FoldFrontend<S> for Romfs<S> {
         if h.ftype != FT_SYMLINK {
             return Ok(None);
         }
-        let len = checked_full_read_len(h.size)?;
-        let mut target = vec![0u8; len];
+        if h.size > MAX_SYMLINK {
+            return Err(FoldError::FileTooLarge {
+                size: h.size,
+                max: MAX_SYMLINK,
+            });
+        }
+        let mut target = Vec::new();
+        target
+            .try_reserve_exact(h.size as usize)
+            .map_err(|_| FoldError::Io("romfs: out of memory"))?;
+        target.resize(h.size as usize, 0);
         self.src.read_at(h.data_off, &mut target)?;
         Ok(Some(target))
     }

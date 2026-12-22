@@ -16,9 +16,12 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use lamfold::{
-    checked_full_read_len, BlockSource, DirEntry, FileKind, FoldError, FoldFrontend, Metadata,
-    NodeId, Result, SubstrateCtx,
+    BlockSource, DirEntry, FileKind, FoldError, FoldFrontend, Metadata, NodeId, Result,
+    SubstrateCtx,
 };
+
+#[cfg(feature = "zisofs")]
+use lamfold::checked_full_read_len;
 
 use crate::{el_torito, rock_ridge};
 
@@ -48,6 +51,16 @@ const MAX_VD_SCAN: u64 = 64;
 /// Bound on a record's chain of Rock Ridge continuation areas. Real long names
 /// and link targets need one or two.
 const MAX_CONTINUATIONS: usize = 16;
+/// The largest directory read into memory, as in `lamfold-erofs`.
+const MAX_DIR_BYTES: u64 = 64 << 20;
+/// The most entries one directory listing returns.
+const MAX_DIR_ENTRIES: usize = 1 << 20;
+/// The most bytes of names and link targets one directory listing holds.
+/// Records can share Rock Ridge continuation areas, so the directory's own size
+/// doesn't bound them.
+const MAX_LISTING_BYTES: usize = 16 << 20;
+/// The largest logical block ECMA-119 allows: The logical sector size.
+const MAX_BLOCK_SIZE: usize = 2048;
 /// The interning key of the root, which no directory record names.
 const ROOT_KEY: (u32, u32) = (u32::MAX, u32::MAX);
 
@@ -84,10 +97,44 @@ struct Inode {
     kind: FileKind,
     /// Symlink target bytes (Rock Ridge `SL`), `None` for non-symlinks.
     link_target: Option<Vec<u8>>,
-    /// zisofs parameters (Rock Ridge `ZF`), `None` for uncompressed files. When
-    /// set, `size` is the *compressed* extent size and `zisofs.uncompressed_size`
-    /// is the logical file size.
-    zisofs: Option<rock_ridge::Zisofs>,
+    /// Rock Ridge `ZF`, `None` for uncompressed files. When set, `size` is the
+    /// *compressed* extent size and the entry holds the logical file size.
+    compressed: Option<rock_ridge::Compressed>,
+    /// Permission bits from Rock Ridge `PX`; 0 where the volume records none.
+    mode: u32,
+}
+
+/// The two records that head a directory's extent.
+struct DotRecords {
+    /// The directory's own data length, from `.`.
+    size: u32,
+    dot: rock_ridge::RrInfo,
+    dot_dot: rock_ridge::RrInfo,
+}
+
+/// What one listing has returned so far.
+#[derive(Default)]
+struct Tally {
+    entries: usize,
+    bytes: usize,
+}
+
+impl Tally {
+    fn add(&mut self, name: &str, inode: &Inode) -> Result<()> {
+        self.entries += 1;
+        self.bytes += name.len() + inode.link_target.as_ref().map_or(0, Vec::len);
+        let (size, max) = if self.entries > MAX_DIR_ENTRIES {
+            (self.entries, MAX_DIR_ENTRIES)
+        } else if self.bytes > MAX_LISTING_BYTES {
+            (self.bytes, MAX_LISTING_BYTES)
+        } else {
+            return Ok(());
+        };
+        Err(FoldError::FileTooLarge {
+            size: size as u64,
+            max: max as u64,
+        })
+    }
 }
 
 /// A mounted ISO9660 volume.
@@ -110,15 +157,16 @@ pub struct Iso9660<S: BlockSource> {
 }
 
 impl<S: BlockSource> Iso9660<S> {
-    fn intern(&mut self, inode: Inode) -> NodeId {
+    fn intern(&mut self, inode: Inode) -> Result<NodeId> {
         if let Some(&id) = self.by_record.get(&inode.key) {
-            return id;
+            return Ok(id);
         }
+        self.nodes.try_reserve(1).map_err(|_| out_of_memory())?;
         let key = inode.key;
         let id = self.nodes.len() as NodeId;
         self.nodes.push(inode);
         self.by_record.insert(key, id);
-        id
+        Ok(id)
     }
 
     fn inode(&self, node: NodeId) -> Result<Inode> {
@@ -128,11 +176,20 @@ impl<S: BlockSource> Iso9660<S> {
             .ok_or(FoldError::NotFound)
     }
 
-    /// Read a directory's whole extent into memory (read-capped).
-    fn read_dir_extent(&mut self, inode: Inode) -> Result<Vec<u8>> {
-        let len = checked_full_read_len(inode.size)?;
-        let mut buf = vec![0u8; len];
+    /// Read a directory's whole extent into memory. The length is the image's
+    /// claim, so it is bounded by the cap and the volume before allocating.
+    fn read_dir_extent(&mut self, inode: &Inode) -> Result<Vec<u8>> {
+        if inode.size > MAX_DIR_BYTES {
+            return Err(FoldError::FileTooLarge {
+                size: inode.size,
+                max: MAX_DIR_BYTES,
+            });
+        }
         let off = u64::from(inode.lba) * u64::from(self.block_size);
+        if off + inode.size > self.src.len() {
+            return Err(FoldError::Corrupt("iso: directory past the volume"));
+        }
+        let mut buf = zeroed(inode.size as usize)?;
         self.src.read_at(off, &mut buf)?;
         Ok(buf)
     }
@@ -140,7 +197,7 @@ impl<S: BlockSource> Iso9660<S> {
     /// Read the root directory's "." record and detect the SUSP `SP` indicator,
     /// returning the per-record skip length if Rock Ridge is present.
     fn detect_susp(&mut self, root: &Inode) -> Result<Option<usize>> {
-        let buf = self.read_dir_extent(root.clone())?;
+        let buf = self.read_dir_extent(root)?;
         if buf.is_empty() {
             return Ok(None);
         }
@@ -157,12 +214,64 @@ impl<S: BlockSource> Iso9660<S> {
         Ok(rock_ridge::detect_sp(su))
     }
 
+    /// Read the `.` and `..` records of the directory at block `lba`. Both fit
+    /// in its first block.
+    fn read_dot_records(&mut self, lba: u32) -> Result<DotRecords> {
+        let bs = self.block_size as usize;
+        let at = u64::from(lba) * u64::from(self.block_size);
+        if at + bs as u64 > self.src.len() {
+            return Err(FoldError::Corrupt("iso: directory past the volume"));
+        }
+        let mut block = [0u8; MAX_BLOCK_SIZE];
+        self.src.read_at(at, &mut block[..bs])?;
+        let dot = record_at(&block[..bs], 0)?;
+        let dot_dot = record_at(&block[..bs], dot.len())?;
+        if first_fi(&block, 0)? != [0] || first_fi(&block, dot.len())? != [1] {
+            return Err(FoldError::Corrupt("iso: directory without . and .."));
+        }
+        // The root's `.` starts with `SP`, which the skip length doesn't apply to.
+        let skip = self.susp_skip;
+        let system_use = |rec: &[u8]| {
+            let su = rec.get(dr::FILE_ID + 1..).unwrap_or(&[]);
+            su.get(skip..).unwrap_or(&[]).to_vec()
+        };
+        Ok(DotRecords {
+            size: le_u32(dot, dr::DATA_LEN_LE)?,
+            dot: self.parse_rock_ridge(&system_use(dot))?,
+            dot_dot: self.parse_rock_ridge(&system_use(dot_dot))?,
+        })
+    }
+
+    /// The directory a `CL` record stands for (RRIP 4.1.5). Its `PL` has to
+    /// name the directory the `CL` record is in, so a `CL` can't point back up
+    /// the tree.
+    fn follow_child_link(&mut self, child: u32, parent: u32, inode: &mut Inode) -> Result<()> {
+        let records = self.read_dot_records(child)?;
+        if records.dot_dot.parent_link != Some(parent) {
+            return Err(FoldError::Corrupt(
+                "iso: relocated directory doesn't name its parent",
+            ));
+        }
+        inode.lba = child;
+        inode.size = u64::from(records.size);
+        inode.extents.clear();
+        inode.extents.push((child, records.size));
+        inode.kind = FileKind::Directory;
+        inode.mode = records.dot.mode.unwrap_or(inode.mode);
+        Ok(())
+    }
+
     /// Iterate the records in a directory extent, invoking `f` for each non-dot
     /// entry with (name, child Inode). The records of a multi-extent file are
     /// gathered into one entry, named and keyed by its first record.
-    fn for_each_entry(&mut self, dir: Inode, mut f: impl FnMut(String, Inode)) -> Result<()> {
+    fn for_each_entry(
+        &mut self,
+        dir: Inode,
+        mut f: impl FnMut(String, Inode) -> Result<()>,
+    ) -> Result<()> {
         let dir_lba = dir.lba;
-        let buf = self.read_dir_extent(dir)?;
+        let buf = self.read_dir_extent(&dir)?;
+        let mut tally = Tally::default();
         let bs = self.block_size as usize;
         let mut pos = 0usize;
         // The first record and the extents so far of a multi-extent file.
@@ -194,7 +303,7 @@ impl<S: BlockSource> Iso9660<S> {
                     .get(dr::FILE_FLAGS)
                     .ok_or(FoldError::Corrupt("iso: short flags"))?;
                 let is_dir = flags & dr::FLAG_DIRECTORY != 0;
-                let lba = le_u32(rec, dr::EXTENT_LBA_LE)?;
+                let lba = data_lba(rec)?;
                 let size = le_u32(rec, dr::DATA_LEN_LE)?;
                 let more = flags & dr::FLAG_MULTI_EXTENT != 0;
 
@@ -211,7 +320,8 @@ impl<S: BlockSource> Iso9660<S> {
                     if more {
                         pending = Some((first, inode));
                     } else {
-                        f(first, inode);
+                        tally.add(&first, &inode)?;
+                        f(first, inode)?;
                     }
                     pos += len;
                     continue;
@@ -228,7 +338,9 @@ impl<S: BlockSource> Iso9660<S> {
                     FileKind::Regular
                 };
                 let mut link_target = None;
-                let mut zisofs = None;
+                let mut compressed = None;
+                let mut mode = 0;
+                let mut child_link = None;
 
                 if self.rock_ridge {
                     // System Use area: after the file id (+ a pad byte when LEN_FI
@@ -238,6 +350,12 @@ impl<S: BlockSource> Iso9660<S> {
                     if let Some(su) = rec.get(su_start..) {
                         let su = su.get(self.susp_skip..).unwrap_or(&[]);
                         let rr = self.parse_rock_ridge(su)?;
+                        if rr.relocated {
+                            pos += len;
+                            continue;
+                        }
+                        child_link = rr.child_link;
+                        mode = rr.mode.unwrap_or(0);
                         if let Some(n) = rr.name {
                             name = n;
                         }
@@ -245,22 +363,27 @@ impl<S: BlockSource> Iso9660<S> {
                             kind = FileKind::Symlink;
                             link_target = Some(target);
                         }
-                        zisofs = rr.zisofs;
+                        compressed = rr.compressed;
                     }
                 }
-                let inode = Inode {
+                let mut inode = Inode {
                     key: (dir_lba, pos as u32),
                     lba,
                     size: u64::from(size),
                     extents: vec![(lba, size)],
                     kind,
                     link_target,
-                    zisofs,
+                    compressed,
+                    mode,
                 };
-                if more && !is_dir {
+                if let Some(child) = child_link {
+                    self.follow_child_link(child, dir_lba, &mut inode)?;
+                }
+                if more && inode.kind != FileKind::Directory {
                     pending = Some((name, inode));
                 } else {
-                    f(name, inode);
+                    tally.add(&name, &inode)?;
+                    f(name, inode)?;
                 }
             }
             pos += len;
@@ -292,11 +415,13 @@ impl<S: BlockSource> Iso9660<S> {
                     "iso: Rock Ridge continuation past the volume",
                 ));
             }
-            let mut area = vec![0u8; ce.len as usize];
-            self.src.read_at(at, &mut area)?;
-            next = parser.feed(&area);
+            // `open` bounds the block size, which bounds `ce.len`.
+            let mut area = [0u8; MAX_BLOCK_SIZE];
+            let area = &mut area[..ce.len as usize];
+            self.src.read_at(at, area)?;
+            next = parser.feed(area);
         }
-        Ok(parser.finish())
+        parser.finish()
     }
 
     /// The El Torito **UEFI** boot image as a byte-range on this source, or
@@ -312,7 +437,7 @@ impl<S: BlockSource> Iso9660<S> {
         if off + VD_SIZE as u64 > self.src.len() {
             return Ok(None);
         }
-        let mut cat = vec![0u8; VD_SIZE];
+        let mut cat = [0u8; VD_SIZE];
         self.src.read_at(off, &mut cat)?;
         let Some(mut image) = el_torito::parse_catalog(&cat) else {
             return Ok(None);
@@ -351,7 +476,9 @@ impl<S: BlockSource> Iso9660<S> {
         if off >= uncompressed {
             return Ok(0);
         }
-        if zi.block_size_log2 >= 31 {
+        // 32, 64 and 128 KiB are the zisofs block sizes; anything else would let
+        // the image size the buffers below.
+        if !(15..=17).contains(&zi.block_size_log2) {
             return Err(FoldError::Corrupt("zisofs: implausible block size"));
         }
         let block_size = 1u64 << zi.block_size_log2;
@@ -361,7 +488,7 @@ impl<S: BlockSource> Iso9660<S> {
             .ok_or(FoldError::Corrupt("zisofs: block table overflow"))?;
         let head_len = checked_full_read_len(16u64 + table_bytes as u64)?;
         let extent_off = u64::from(inode.lba) * u64::from(self.block_size);
-        let mut head = vec![0u8; head_len];
+        let mut head = zeroed(head_len)?;
         self.src.read_at(extent_off, &mut head)?;
         if head[..8] != ZISOFS_MAGIC {
             return Err(FoldError::Corrupt("zisofs: bad magic"));
@@ -381,10 +508,13 @@ impl<S: BlockSource> Iso9660<S> {
             let cstart = u64::from(ptr(blk));
             let cend = u64::from(ptr(blk + 1));
             let decompressed: Vec<u8> = if cend <= cstart {
-                vec![0u8; this_uncomp] // a hole
+                zeroed(this_uncomp)? // a hole
             } else {
-                let clen = checked_full_read_len(cend - cstart)?;
-                let mut cbuf = vec![0u8; clen];
+                // zlib grows incompressible data by far less than this.
+                if cend - cstart > 2 * block_size {
+                    return Err(FoldError::Corrupt("zisofs: implausible compressed block"));
+                }
+                let mut cbuf = zeroed((cend - cstart) as usize)?;
                 self.src.read_at(extent_off + cstart, &mut cbuf)?;
                 decode(Codec::Zlib, &cbuf, this_uncomp)?
             };
@@ -445,6 +575,9 @@ impl<S: BlockSource> FoldFrontend<S> for Iso9660<S> {
                     if me.block_size == 0 {
                         return Err(FoldError::Corrupt("iso: zero logical block size"));
                     }
+                    if !matches!(me.block_size, 512 | 1024 | 2048) {
+                        return Err(FoldError::Corrupt("iso: bad logical block size"));
+                    }
                     pvd_root = Some(root_record(&vd)?);
                     // Don't break — boot-record / supplementary descriptors follow.
                 }
@@ -472,14 +605,21 @@ impl<S: BlockSource> FoldFrontend<S> for Iso9660<S> {
         let root = if let Some(skip) = me.detect_susp(&pvd_root)? {
             me.rock_ridge = true;
             me.susp_skip = skip;
-            pvd_root
+            let mut root = pvd_root;
+            // The root's own mode. Failing to read it doesn't fail the mount.
+            let saved = core::mem::replace(&mut me.susp_skip, 0);
+            if let Ok(records) = me.read_dot_records(root.lba) {
+                root.mode = records.dot.mode.unwrap_or(0);
+            }
+            me.susp_skip = saved;
+            root
         } else if let Some(jr) = joliet_root {
             me.joliet = true;
             jr
         } else {
             pvd_root
         };
-        me.intern(root); // node 0 = root
+        me.intern(root)?; // node 0 = root
         Ok(me)
     }
 
@@ -502,8 +642,9 @@ impl<S: BlockSource> FoldFrontend<S> for Iso9660<S> {
             if found.is_none() && n == name {
                 found = Some(inode);
             }
+            Ok(())
         })?;
-        Ok(found.map(|i| self.intern(i)))
+        found.map(|i| self.intern(i)).transpose()
     }
 
     fn read_dir(&mut self, dir: NodeId, _cx: &mut SubstrateCtx<'_>) -> Result<Vec<DirEntry>> {
@@ -512,11 +653,17 @@ impl<S: BlockSource> FoldFrontend<S> for Iso9660<S> {
             return Err(FoldError::NotDirectory);
         }
         let mut collected: Vec<(String, Inode)> = Vec::new();
-        self.for_each_entry(dir_inode, |n, inode| collected.push((n, inode)))?;
-        let mut out = Vec::with_capacity(collected.len());
+        self.for_each_entry(dir_inode, |n, inode| {
+            collected.try_reserve(1).map_err(|_| out_of_memory())?;
+            collected.push((n, inode));
+            Ok(())
+        })?;
+        let mut out = Vec::new();
+        out.try_reserve_exact(collected.len())
+            .map_err(|_| out_of_memory())?;
         for (name, inode) in collected {
             let kind = inode.kind;
-            let node = self.intern(inode);
+            let node = self.intern(inode)?;
             out.push(DirEntry { name, node, kind });
         }
         Ok(out)
@@ -526,13 +673,17 @@ impl<S: BlockSource> FoldFrontend<S> for Iso9660<S> {
         let inode = self.inode(node)?;
         // A zisofs file's logical size is its *uncompressed* length, not the
         // compressed extent recorded in the directory record.
-        let size = inode
-            .zisofs
-            .map_or(inode.size, |z| u64::from(z.uncompressed_size));
+        let size = match inode.compressed {
+            Some(rock_ridge::Compressed::Zisofs(z)) => u64::from(z.uncompressed_size),
+            Some(rock_ridge::Compressed::Unknown { uncompressed_size }) => {
+                uncompressed_size.unwrap_or(inode.size)
+            }
+            None => inode.size,
+        };
         Ok(Metadata {
             kind: inode.kind,
             size,
-            mode: 0,
+            mode: inode.mode,
         })
     }
 
@@ -547,15 +698,23 @@ impl<S: BlockSource> FoldFrontend<S> for Iso9660<S> {
         if inode.kind == FileKind::Directory {
             return Err(FoldError::IsDirectory);
         }
-        #[cfg(feature = "zisofs")]
-        if let Some(zi) = inode.zisofs {
-            return self.read_zisofs(&inode, zi, off, buf);
-        }
-        #[cfg(not(feature = "zisofs"))]
-        if inode.zisofs.is_some() {
-            return Err(FoldError::Unsupported(
-                "zisofs-compressed file: enable the `zisofs` feature",
-            ));
+        match inode.compressed {
+            #[cfg(feature = "zisofs")]
+            Some(rock_ridge::Compressed::Zisofs(zi)) => {
+                return self.read_zisofs(&inode, zi, off, buf)
+            }
+            #[cfg(not(feature = "zisofs"))]
+            Some(rock_ridge::Compressed::Zisofs(_)) => {
+                return Err(FoldError::Unsupported(
+                    "zisofs-compressed file: enable the `zisofs` feature",
+                ))
+            }
+            Some(rock_ridge::Compressed::Unknown { .. }) => {
+                return Err(FoldError::Unsupported(
+                    "iso: unsupported zisofs version or algorithm",
+                ))
+            }
+            None => {}
         }
         if off >= inode.size {
             return Ok(0);
@@ -588,6 +747,45 @@ impl<S: BlockSource> FoldFrontend<S> for Iso9660<S> {
     }
 }
 
+fn out_of_memory() -> FoldError {
+    FoldError::Io("iso: out of memory")
+}
+
+/// A zero-filled buffer of an image-declared, already bounded length.
+fn zeroed(len: usize) -> Result<Vec<u8>> {
+    // Filled a chunk at a time: `resize` writes byte by byte under fuzzer
+    // instrumentation, which slows a directory walk several times over.
+    const ZEROS: [u8; 512] = [0; 512];
+    let mut v = Vec::new();
+    v.try_reserve_exact(len).map_err(|_| out_of_memory())?;
+    while v.len() < len {
+        v.extend_from_slice(&ZEROS[..(len - v.len()).min(ZEROS.len())]);
+    }
+    Ok(v)
+}
+
+/// The whole directory record at `pos` of `buf`.
+fn record_at(buf: &[u8], pos: usize) -> Result<&[u8]> {
+    let len = usize::from(
+        *buf.get(pos)
+            .ok_or(FoldError::Corrupt("iso: short record"))?,
+    );
+    if len < dr::FILE_ID + 1 {
+        return Err(FoldError::Corrupt("iso: short record"));
+    }
+    buf.get(pos..pos + len)
+        .ok_or(FoldError::Corrupt("iso: directory record overruns extent"))
+}
+
+/// The block a record's data starts at: Its extent begins with the extended
+/// attribute record, when it has one (ECMA-119 §9.1.2).
+fn data_lba(rec: &[u8]) -> Result<u32> {
+    let xar = *rec.get(1).ok_or(FoldError::Corrupt("iso: short record"))?;
+    le_u32(rec, dr::EXTENT_LBA_LE)?
+        .checked_add(u32::from(xar))
+        .ok_or(FoldError::Corrupt("iso: extent past the volume"))
+}
+
 /// The file identifier of the directory record at `pos` of `buf`.
 fn first_fi(buf: &[u8], pos: usize) -> Result<&[u8]> {
     let len = usize::from(
@@ -611,7 +809,7 @@ fn root_record(vd: &[u8]) -> Result<Inode> {
     let rdr = vd
         .get(156..156 + 34)
         .ok_or(FoldError::Corrupt("iso: short root directory record"))?;
-    let lba = le_u32(rdr, dr::EXTENT_LBA_LE)?;
+    let lba = data_lba(rdr)?;
     let size = le_u32(rdr, dr::DATA_LEN_LE)?;
     Ok(Inode {
         key: ROOT_KEY,
@@ -620,7 +818,8 @@ fn root_record(vd: &[u8]) -> Result<Inode> {
         extents: vec![(lba, size)],
         kind: FileKind::Directory,
         link_target: None,
-        zisofs: None,
+        compressed: None,
+        mode: 0,
     })
 }
 

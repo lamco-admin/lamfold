@@ -11,7 +11,7 @@
 Reads over a `lamfold::BlockSource` and implements `lamfold::FoldFrontend`, so it
 composes through LamBoot's `dispatch_fs_over_source`, including recursively over
 a file inside another volume (an `.iso` inside a partition). Supersedes the
-earlier `lamoptical` scaffold. Spec: `the lamfold design spec` §4.
+earlier `lamoptical` scaffold.
 
 - **Website:** [LamBoot](https://lamco.ai/products/lamboot/), the bootloader lamfold is written for
 - **Documentation:** [docs.rs/lamfold-iso](https://docs.rs/lamfold-iso) and the [LamBoot docs](https://lamco.ai/products/lamboot/docs/)
@@ -23,19 +23,22 @@ earlier `lamoptical` scaffold. Spec: `the lamfold design spec` §4.
 | Layer | State |
 | ----- | ----- |
 | ISO 9660 / ECMA-119 base: PVD, directory records, file extents | Read |
-| Rock Ridge: real names, symlinks through `read_link`, POSIX mode, continuation areas (`CE`) for long names and link targets | Read |
+| Rock Ridge: real names (to 255 bytes), symlinks through `read_link` (to 4096), permission bits from `PX` as `mode`, continuation areas (`CE`) | Read |
 | Joliet (UCS-2 supplementary descriptor; Rock Ridge, then Joliet, then the base names) | Read |
 | El Torito: the UEFI boot image through `el_torito_uefi_image()`, sized from its FAT boot sector when the catalog's count is 0 | Read |
-| zisofs (paged zlib through the substrate codec, `zisofs` feature) | Read |
+| zisofs version 1 (paged zlib through the substrate codec, `zisofs` feature), 32 to 128 KiB blocks | Read |
+| zisofs2 | `Unsupported` |
 | Multi-extent files, how a file of 4 GiB or more is recorded, as one node read across every extent with 64-bit sizes | Read (0.1.2) |
-| `CL`/`PL`/`RE` deep-directory relocation | Not yet |
+| `CL`/`PL`/`RE` deep-directory relocation | Read |
+| Extended attribute records | Skipped |
+| Interleaved files | Not yet |
 
 Tested against `xorriso` images: plain ISO 9660, `-R`, `-J`, `-e` UEFI El Torito,
 `--zisofs`, and (since 0.1.1) a Rock Ridge tree whose empty files and symlinks
 share one extent address, with a 250-character name and a long link target, and
 an appended EFI partition entered the way archiso enters it. `#![forbid(unsafe_code)]`;
-every on-disk field is read through bounds-checked helpers and every allocation
-through the substrate read cap.
+every on-disk field is read through bounds-checked helpers, and allocations sized
+by the image are capped.
 
 ## Installation
 

@@ -6,12 +6,21 @@ All notable changes to lamfold-romfs are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- `metadata` returns permission bits in `mode`, which was always 0:
+  0644, or 0755 with the header's executable flag, and 0777 for a symlink.
+- A directory of more than 1,048,576 headers is refused with `FileTooLarge`.
+- A symlink target over 4096 bytes is refused with `FileTooLarge`.
+
 ### Fixed
 
 - A directory chain whose next pointer loops is refused as corrupt. It made one
-  listing cost a million header reads, and a lookup lists the directory each
-  time. Headers are at least 16 bytes apart, so a chain longer than the image
-  divided by 16 has revisited one.
+  listing cost a million header reads and return a million entries. The chain is
+  checked with Brent's cycle detection before anything is collected, so a loop
+  costs a few reads and no memory, however large the image is.
+- A symlink header claiming hundreds of megabytes made `read_link` allocate that
+  much before reading anything, which aborts where the heap is smaller.
 
 ## [0.1.1] - 2026-10-15
 
