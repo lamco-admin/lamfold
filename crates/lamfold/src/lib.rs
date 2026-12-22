@@ -26,7 +26,7 @@
 //!   own `BlockSource` to this at integration).
 //!
 //! Frontends (`lamfold-iso`, `-udf`, `-squash`, `-erofs`, …) live in their own
-//! crates and depend on this one. See `the lamfold design spec`.
+//! crates and depend on this one.
 //!
 //! Read-only by construction; `#![forbid(unsafe_code)]` in the substrate.
 //!

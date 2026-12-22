@@ -1,6 +1,5 @@
 # Copyright 2026 Lamco Development LLC — MIT OR Apache-2.0.
-# The substrate core of the lamfold read-only media stack. See ../../Cargo.toml
-# (the workspace) and the lamfold design spec.
+# The substrate core of the lamfold read-only media stack. See the workspace Cargo.toml.
 
 [package]
 name = "lamfold"

@@ -1,13 +1,13 @@
 //! The shepherd's native fs-verity Merkle (SHA-256 and SHA-512) — `no_std` +
 //! `alloc`.
 //!
-//! This is the integrity differentiator (`the lamfold design spec` §7): turn a read-only
+//! This is the integrity layer: it turns a read-only
 //! reader into a *trusted* one. fs-verity is the per-file Merkle measurement
 //! that composefs uses to content-address blobs and that dm-verity generalises
 //! to a whole image. Rather than depend on the `fs-verity` crate (only partial
 //! `no_std`), the shepherd carries a thin native Merkle over RustCrypto `sha2`
-//! — the open question (`the lamfold design spec` §11 #5), resolved toward
-//! native so it builds in the UEFI target unchanged.
+//! — a choice made so
+//! it builds in the UEFI target unchanged.
 //!
 //! Two primitives:
 //!

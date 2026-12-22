@@ -3,7 +3,7 @@
 //! One entry point — [`decode`] — for every compressor a read-only media format
 //! uses, so each decoder is bound and optimized once and shared across the
 //! flock (squashfs/erofs/zisofs/cramfs). Every codec is a permissive `no_std`
-//! crate (see `the lamfold design spec` §3.1/§6); each is behind a cargo feature so a
+//! crate; each is behind a cargo feature so a
 //! bootloader build pulls only what its media needs.
 //!
 //! The registry decodes **deflate** (raw + zlib, `miniz_oxide`), **lz4** (block,
@@ -17,7 +17,7 @@ use crate::error::{FoldError, Result};
 use crate::read_cap::checked_block_len;
 
 /// The compressors a Family-A read-only format can use, matched to the crate
-/// that decodes each (`the lamfold design spec` §5).
+/// that decodes each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Codec {

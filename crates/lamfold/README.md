@@ -3,13 +3,14 @@
 [![Crates.io](https://img.shields.io/crates/v/lamfold.svg)](https://crates.io/crates/lamfold)
 [![Docs.rs](https://docs.rs/lamfold/badge.svg)](https://docs.rs/lamfold)
 [![CI](https://github.com/lamco-admin/lamfold/actions/workflows/ci.yml/badge.svg)](https://github.com/lamco-admin/lamfold/actions/workflows/ci.yml)
-[![Website](https://img.shields.io/badge/website-lamco.ai-blue.svg)](https://lamco.ai/products/lamboot/)
+[![Website](https://img.shields.io/badge/website-lamco.ai-blue.svg)](https://lamco.ai/open-source/lamboot-filesystems/lamfold/)
 
 > `no_std` read-only media filesystem **stack**: The substrate core.
 
-- **Website:** [LamBoot](https://lamco.ai/products/lamboot/), the bootloader lamfold is written for
+- **Website:** [lamfold on lamco.ai](https://lamco.ai/open-source/lamboot-filesystems/lamfold/), part of [LamBoot](https://lamco.ai/products/lamboot/), the bootloader lamfold is written for
 - **Documentation:** [docs.rs/lamfold](https://docs.rs/lamfold) and the [LamBoot docs](https://lamco.ai/products/lamboot/docs/)
 - **Repository:** [github.com/lamco-admin/lamfold](https://github.com/lamco-admin/lamfold)
+- **Changelog:** [CHANGELOG.md](https://github.com/lamco-admin/lamfold/blob/main/crates/lamfold/CHANGELOG.md)
 - **Company:** [Lamco Development LLC](https://lamco.ai/)
 
 A layered, integrity-verifying, read-only filesystem stack: a shared substrate
@@ -17,17 +18,17 @@ under thin, clean-room format frontends (the *flock*). The name is a sheepfold, 
 enclosure that holds the flock of formats, and the layered, recursive structure it
 reads.
 
-**This crate is the substrate (L2).** Format frontends (`lamfold-iso`, `-udf`,
+**This crate is the substrate.** Format frontends (`lamfold-iso`, `-udf`,
 `-squash`, `-erofs`, …) live in their own crates and depend on this one.
 
-## Status: substrate core, building and host-tested
+## What the substrate provides
 
 | Component | State |
 | --------- | ----- |
 | `read_cap`: bounded-allocation hardening (no OOM on hostile sizes) | ✅ done + tested |
 | `BlockCache`: immutable decompressed-block LRU, one per volume, for a frontend or host that wants one | ✅ done + tested |
 | `codec` registry: **deflate (raw+zlib), lz4 (block), zstd, xz, lzo**, with a cap on the dictionary an xz or lzma stream may declare | ✅ all five wired + round-trip tested |
-| `stream`: `decode_stream` for a whole stream of unknown size (gzip, zstd, xz, legacy `.lzma`, LZ4 legacy frames), capped, reporting the input it used; `StreamCodec::sniff` | ✅ 0.1.5, used by `lamfold-cpio` for compressed initramfs members |
+| `stream`: `decode_stream` for a whole stream of unknown size (gzip, zstd, xz, legacy `.lzma`, LZ4 legacy frames), capped, reporting the input it used; `StreamCodec::sniff` | ✅ since 0.1.5, used by `lamfold-cpio` for compressed initramfs members |
 | `BlockSource` / `SliceSource`: the byte source | ✅ done + tested |
 | `FoldFrontend` trait: the flock contract | ✅ defined |
 | `decode_into` and friends: decode into a caller's buffer, for every codec | ✅ additive, tested against the `Vec` API |
@@ -67,8 +68,8 @@ filesystem records an exact one.
 ### `codec-zstd-zrip` (experimental, off by default)
 
 `codec-zstd-zrip` decodes zstd with [zrip](https://crates.io/crates/zrip) 0.8
-(MIT, `alloc` only, no `unsafe` anywhere in the build, about three times faster
-than ruzstd in the design study's measurements) behind the same `decode`, `decode_into` and
+(MIT, `alloc` only, no `unsafe` anywhere in the build, about three to four times faster
+than ruzstd in our measurements) behind the same `decode`, `decode_into` and
 `decode_stream`. It is **experimental**, and **zrip isn't packaged in Debian**
 (it is four crates, one maintainer, a few months old), so the Debian build and
 the default build stay on ruzstd. It needs Rust 1.89, one more than the crate's
@@ -123,7 +124,7 @@ refuses it ("Data corruption detected"):
   predefined tables. A second run of random damage against libzstd 1.5.7 found
   5 such frames, with neither a checksum nor a content size: One decodes to
   300,012 bytes where the original held 300,000.
-  `tests/zstd_frame_checks.rs` pins the five as accepted, so a change in the
+  [`tests/zstd_frame_checks.rs`](https://github.com/lamco-admin/lamfold/blob/main/crates/lamfold/tests/zstd_frame_checks.rs) pins the five as accepted, so a change in the
   decoder shows up.
 
 A checksum catches both (it covers the output). A content size catches damage
@@ -148,8 +149,8 @@ frame whatever it holds. RFC 8878 makes the field the decoded size, so lamfold
 refuses it: As `FoldError::FileTooLarge` against the caller's buffer or cap, like
 any declared size over it.
 
-The evidence is `tests/zstd_frame_checks.rs` and its fixtures, and the
-`zstd_leniency` tool in `fuzz/tools`, which tabulates ruzstd, zrip, C zstd and
+The evidence is [`tests/zstd_frame_checks.rs`](https://github.com/lamco-admin/lamfold/blob/main/crates/lamfold/tests/zstd_frame_checks.rs) and its fixtures, and the
+[`zstd_leniency`](https://github.com/lamco-admin/lamfold/blob/main/fuzz/tools/zstd_leniency.rs) tool in `fuzz/tools`, which tabulates ruzstd, zrip, C zstd and
 lamfold on the same damaged frames.
 
 ## Reading into a buffer
@@ -199,8 +200,23 @@ panic or a silently cut block. `lz4_block_with_dict_into` and
 cargo add lamfold
 ```
 
+Decode one compressed block with the codec its filesystem names, and the most it
+may decompress to:
+
+```rust
+use lamfold::{decode, Codec};
+
+fn inflate(block: &[u8], max_len: usize) -> lamfold::Result<Vec<u8>> {
+    decode(Codec::Zlib, block, max_len)
+}
+```
+
+A format frontend such as [`lamfold-iso`](https://crates.io/crates/lamfold-iso)
+or [`lamfold-erofs`](https://crates.io/crates/lamfold-erofs) builds on this crate;
+its README shows how to open a volume and read a file.
+
 Frontends depend on it with a caret requirement, so a substrate patch release
-reaches the published frontends without republishing them (`RELEASING.md`).
+reaches the published frontends without republishing them ([RELEASING.md](https://github.com/lamco-admin/lamfold/blob/main/RELEASING.md)).
 
 ## Build
 
@@ -234,4 +250,6 @@ Issues and pull requests are welcome at
 
 ## License
 
-MIT OR Apache-2.0, copyright Lamco Development LLC.
+MIT OR Apache-2.0, at your option, copyright Lamco Development LLC. The license
+texts are [LICENSE-MIT](https://github.com/lamco-admin/lamfold/blob/main/LICENSE-MIT) and
+[LICENSE-APACHE](https://github.com/lamco-admin/lamfold/blob/main/LICENSE-APACHE).
