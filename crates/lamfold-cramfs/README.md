@@ -1,11 +1,11 @@
 # lamfold-cramfs
 
-> The cramfs frontend of the [`lamfold`](../lamfold) read-only media stack —
-> clean-room Compressed ROM filesystem (per-page zlib).
+> The cramfs frontend of the [`lamfold`](../lamfold) read-only media stack:
+> Clean-room Compressed ROM filesystem (per-page zlib).
 
 Reads over a `lamfold::BlockSource` and implements `lamfold::FoldFrontend`.
 cramfs is the small per-page-zlib read-only format for embedded firmware and
-rescue images — compressed like squashfs, but with a far terser structure (a
+rescue images, compressed like squashfs but with a far terser structure (a
 12-byte bitfield inode, a flat per-page block index) for where squashfs is too
 heavy.
 
@@ -20,6 +20,11 @@ heavy.
 | **Symlinks** via `read_link` (zlib-stored target) | ✅ done + tested |
 | big-endian images, `EXT_BLOCK_POINTERS` extension, unknown superblock flags | rejected `Unsupported` (not mis-read) |
 | padded images (`mkfs.cramfs -p`, superblock at byte 512) | not read: `Corrupt("cramfs: bad magic")` |
+| `Metadata::mode` | the permission bits only (`0o7777`); the file type is `kind` |
+| a block pointer that runs backward or past the image, a name with a slash | `Corrupt`, before anything is allocated |
+| a block over the substrate's block cap | `FileTooLarge`, before anything is allocated |
+| entries named `.`, `..` or nothing | not listed |
+| a file that inflates short of its recorded size | the read ends at the damaged page and a whole-file read is `Corrupt` |
 
 The superblock has to start at byte 0. An image written with 512 bytes of
 padding for a boot block (`mkfs.cramfs -p`) is refused; the reader doesn't look
@@ -31,7 +36,7 @@ fails. The superblock's CRC and size aren't verified.
 cross-checked with `cramfsck`: probe, tree walk, a 300 KB file across 74
 zlib-compressed pages (full + partial across a page boundary + EOF), a nested
 directory, and a symlink. Builds default + `--no-default-features` (`no_std`),
-clippy `-D warnings` clean, `#![forbid(unsafe_code)]` — every page inflated
+clippy `-D warnings` clean, `#![forbid(unsafe_code)]`, every page inflated
 through the shared substrate codec.
 
 ## Clean-room posture
