@@ -13,26 +13,26 @@
 - **Company:** [Lamco Development LLC](https://lamco.ai/)
 
 A layered, integrity-verifying, read-only filesystem stack: a shared substrate
-under thin, clean-room format frontends (the *flock*). The name is a sheepfold —
-the enclosure that holds the flock of formats — and the layered/recursive
-structure it reads. Spec: `the lamfold design spec`.
+under thin, clean-room format frontends (the *flock*). The name is a sheepfold, the
+enclosure that holds the flock of formats, and the layered, recursive structure it
+reads.
 
 **This crate is the substrate (L2).** Format frontends (`lamfold-iso`, `-udf`,
 `-squash`, `-erofs`, …) live in their own crates and depend on this one.
 
-## Status — substrate core: real, building, host-tested
+## Status: substrate core, building and host-tested
 
 | Component | State |
 | --------- | ----- |
-| `read_cap` — bounded-allocation hardening (no OOM on hostile sizes) | ✅ done + tested |
-| `BlockCache` — immutable decompressed-block LRU, one per volume, for a frontend or host that wants one | ✅ done + tested |
-| `codec` registry — **deflate (raw+zlib), lz4 (block), zstd, xz, lzo**, with a cap on the dictionary an xz or lzma stream may declare | ✅ all five wired + round-trip tested |
+| `read_cap`: bounded-allocation hardening (no OOM on hostile sizes) | ✅ done + tested |
+| `BlockCache`: immutable decompressed-block LRU, one per volume, for a frontend or host that wants one | ✅ done + tested |
+| `codec` registry: **deflate (raw+zlib), lz4 (block), zstd, xz, lzo**, with a cap on the dictionary an xz or lzma stream may declare | ✅ all five wired + round-trip tested |
 | `stream`: `decode_stream` for a whole stream of unknown size (gzip, zstd, xz, legacy `.lzma`, LZ4 legacy frames), capped, reporting the input it used; `StreamCodec::sniff` | ✅ 0.1.5, used by `lamfold-cpio` for compressed initramfs members |
-| `BlockSource` / `SliceSource` — the byte source | ✅ done + tested |
-| `FoldFrontend` trait — the flock contract | ✅ defined |
+| `BlockSource` / `SliceSource`: the byte source | ✅ done + tested |
+| `FoldFrontend` trait: the flock contract | ✅ defined |
 | `decode_into` and friends: decode into a caller's buffer, for every codec | ✅ additive, tested against the `Vec` API |
-| `resolve`, `read_path`, `read_dir_path`, `metadata_path`: access by path over any frontend, following symlinks, `..` and a trailing `/` as Linux does, never above the volume root | ✅ done + tested |
-| `Verifier` (the shepherd) seam + `NoVerifier` | ✅ seam in; fs-verity (SHA-256 and SHA-512) and dm-verity landed |
+| `resolve`, `read_path`, `read_dir_path`, `metadata_path`: access by path over any frontend, following up to 40 symlinks, `..` and a trailing `/` as Linux does, never above the volume root, within 4096 components and 1024 levels | ✅ done + tested |
+| `Verifier` (the shepherd) seam + `NoVerifier` | ✅ seam in, with fs-verity (SHA-256 and SHA-512) and dm-verity behind it |
 | `fsverity_digest` and `MerkleVerifier`: fs-verity file digests, byte-identical to `fsverity digest` | ✅ both algorithms, 1 KiB to 64 KiB blocks, checked against fsverity-utils |
 | `DmVeritySource`: a dm-verity hash tree reader over any `BlockSource`, against a root hash you trust | ✅ checked against `veritysetup` |
 
@@ -43,8 +43,8 @@ pass with every codec round-tripping; `#![forbid(unsafe_code)]`.
 ## Codecs (all permissive `no_std`, opt-in per cargo feature)
 
 `miniz_oxide` (deflate/zlib), `lz4_flex` (lz4 block), `ruzstd` (zstd), `lzma-rust2`
-(xz/lzma), `lzokay` (lzo), and `sha2` for the `verify` feature. See `the lamfold
-design spec` §6 for the pinned set — zero copyleft anywhere in the tree.
+(xz/lzma), `lzokay` (lzo), and `sha2` for the `verify` feature. The pinned set has
+zero copyleft anywhere in the tree.
 
 `decode(codec, input, expected_len)` treats `expected_len` as the most the block
 may decompress to, for every codec: Longer data is an error, never a prefix, and
@@ -226,9 +226,6 @@ of every feature, alone or together, work:
 cargo build --release -p lamfold --no-default-features --features verify,codec-xz \
     --target x86_64-unknown-uefi
 ```
-
-The six-layer testing and fuzzing bar (`the lamfold design spec` §11) gates
-every frontend before any "functional" claim.
 
 ## Contributing
 
