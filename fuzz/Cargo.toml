@@ -52,6 +52,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "fuzz_squash_read"
+path = "fuzz_targets/fuzz_squash_read.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "fuzz_udf_walk"
 path = "fuzz_targets/fuzz_udf_walk.rs"
 test = false

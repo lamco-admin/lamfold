@@ -1,62 +1,63 @@
 //! SquashFS 4.0 reader, clean-roomed from the public on-disk format docs.
 //!
-//! Layout: a 96-byte superblock; inodes and directory listings packed into
+//! Layout: A 96-byte superblock; inodes and directory listings packed into
 //! compressed 8 KiB "metadata blocks" (a 2-byte header per block, top bit =
 //! uncompressed); file data in `block_size` data blocks plus a shared fragment
 //! for tails. All decompression goes through the shared substrate codec.
+//!
+//! A node id holds the inode reference, so nothing is kept per node: Each call
+//! reads the inode it needs from the metadata cache.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::BTreeSet;
 use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
 
 use lamfold::{
-    checked_full_read_len, decode, BlockSource, Codec, DirEntry, FileKind, FoldError, FoldFrontend,
-    Metadata, NodeId, Result, SubstrateCtx,
+    BlockSource, DirEntry, FoldError, FoldFrontend, Metadata, NodeId, Result, SubstrateCtx,
 };
 
-const MAGIC: u32 = 0x7371_7368; // "hsqs"
-const META_MAX: usize = 8192; // max uncompressed metadata block
-const NO_FRAGMENT: u32 = 0xFFFF_FFFF;
-const SIZE_UNCOMPRESSED: u32 = 1 << 24; // block-size flag: stored uncompressed
-const SIZE_MASK: u32 = 0x00FF_FFFF;
+use crate::attributes::Attributes;
+use crate::block_map::{BlockMaps, Position};
+use crate::decoded::{DecodedBlocks, Kind, MetaCursor, SIZE_MASK};
+use crate::dir_index::{self, Start};
+use crate::directory::{Entry, Listing};
+use crate::export;
+use crate::fields::{le_u32, le_u64};
+use crate::inode::{read_inode, Body, Inode, XattrIndex, NO_FRAGMENT, NO_XATTR};
+use crate::node::Class;
+use crate::policy::ReadPolicy;
+use crate::superblock::{
+    check_xz_options, Superblock, MAGIC, NO_TABLE, SUPERBLOCK_LEN, XZ_OPTIONS_LEN,
+};
+use crate::xattr::{Xattr, XattrTable};
 
-#[derive(Clone)]
-enum Body {
-    Dir {
-        abs_block: u64,
-        offset: u16,
-        size: u32,
-    },
-    File {
-        block_sizes: Vec<u32>,
-        /// Absolute offset of each block in `block_sizes` (a sparse block
-        /// takes no space, so it shares the next block's offset).
-        block_offsets: Vec<u64>,
-        frag_idx: u32,
-        frag_off: u32,
-    },
-    Symlink(Vec<u8>),
-    Other,
-}
-
-#[derive(Clone)]
-struct SquashInode {
-    kind: FileKind,
-    size: u64,
-    body: Body,
+struct Tables {
+    inodes: u64,
+    directories: u64,
+    fragments: u64,
+    fragment_count: u32,
+    ids: u16,
+    id_table: u64,
+    xattrs: u64,
+    export: u64,
+    inode_count: u32,
+    /// `bytes_used`: Nothing of the file system is stored past it.
+    end: u64,
 }
 
 /// A mounted SquashFS volume.
 pub struct SquashFs<S: BlockSource> {
-    src: S,
-    codec: Codec,
-    block_size: u32,
-    inode_table_start: u64,
-    directory_table_start: u64,
-    fragment_table_start: u64,
-    nodes: Vec<SquashInode>,
-    by_ref: BTreeMap<u64, NodeId>,
+    blocks: DecodedBlocks<S>,
+    tables: Tables,
+    root: u64,
+    policy: ReadPolicy,
+    maps: BlockMaps,
+    /// The last fragment table pointer read, as (table index, value).
+    fragment_pointer: Option<(u64, u64)>,
+    /// The same for the id table.
+    id_pointer: Option<(u64, u64)>,
+    /// The xattr table's header, once one has been asked for.
+    xattr_table: Option<XattrTable>,
 }
 
 /// Table starts and block pointers are u64s from the image, so adding a small
@@ -66,264 +67,436 @@ fn offset_in_image(base: u64, delta: u64) -> Result<u64> {
         .ok_or(FoldError::Corrupt("squashfs: offset out of range"))
 }
 
+/// How far a search of a listing has to go.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Order {
+    /// To the end.
+    Any,
+    /// Until a name sorts after the one wanted. The listing has an index, which
+    /// means it's sorted.
+    Sorted,
+}
+
+/// What one walk for a name found.
+enum Search {
+    Found(Entry),
+    Absent,
+    /// The listing or its index isn't what [`Order::Sorted`] assumes.
+    Misled,
+}
+
+fn copy_name(name: &[u8]) -> Result<String> {
+    let Ok(valid) = core::str::from_utf8(name) else {
+        return Ok(String::from_utf8_lossy(name).into_owned());
+    };
+    let mut out = String::new();
+    out.try_reserve_exact(valid.len())
+        .map_err(|_| FoldError::Io("squashfs: out of memory"))?;
+    out.push_str(valid);
+    Ok(out)
+}
+
+/// Whether the stored name is the one looked for, as [`copy_name`] shows it.
+fn name_is(stored: &[u8], wanted: &str) -> bool {
+    match core::str::from_utf8(stored) {
+        Ok(s) => s == wanted,
+        Err(_) => String::from_utf8_lossy(stored) == wanted,
+    }
+}
+
 impl<S: BlockSource> SquashFs<S> {
-    /// Decompress one metadata block at absolute offset `at`; returns its bytes
-    /// and the offset of the following block.
-    fn read_meta_block(&mut self, at: u64) -> Result<(Vec<u8>, u64)> {
-        let mut hdr = [0u8; 2];
-        self.src.read_at(at, &mut hdr)?;
-        let h = u16::from_le_bytes(hdr);
-        let uncompressed = h & 0x8000 != 0;
-        let len = usize::from(h & 0x7FFF);
-        let mut raw = vec![0u8; len];
-        self.src.read_at(offset_in_image(at, 2)?, &mut raw)?;
-        let data = if uncompressed {
-            raw
-        } else {
-            decode(self.codec, &raw, META_MAX)?
+    /// [`FoldFrontend::open`] with limits of the caller's choosing.
+    pub fn open_with_policy(mut src: S, policy: ReadPolicy) -> Result<Self> {
+        let mut sb = [0u8; 96];
+        if src.len() < SUPERBLOCK_LEN {
+            return Err(FoldError::Corrupt(
+                "squashfs: source shorter than superblock",
+            ));
+        }
+        src.read_at(0, &mut sb)?;
+        let sb = Superblock::parse(&sb, src.len())?;
+        if sb.has_xz_options {
+            let mut options = [0u8; XZ_OPTIONS_LEN];
+            src.read_at(SUPERBLOCK_LEN, &mut options)?;
+            check_xz_options(&options, sb.block_size)?;
+        }
+        let mut me = SquashFs {
+            blocks: DecodedBlocks::new(src, &sb, &policy),
+            root: sb.root,
+            tables: Tables {
+                inodes: sb.inodes,
+                directories: sb.directories,
+                fragments: sb.fragments,
+                fragment_count: sb.fragment_count,
+                ids: sb.ids,
+                id_table: sb.id_table,
+                xattrs: sb.xattr_table,
+                export: sb.export_table,
+                inode_count: sb.inode_count,
+                end: sb.bytes_used,
+            },
+            policy,
+            maps: BlockMaps::default(),
+            fragment_pointer: None,
+            id_pointer: None,
+            xattr_table: None,
         };
-        Ok((data, offset_in_image(at, 2 + len as u64)?))
-    }
-
-    /// Read `length` bytes starting at `offset` within the metadata block at
-    /// absolute offset `abs_block`, spanning into following blocks as needed.
-    fn read_meta_span(&mut self, abs_block: u64, offset: usize, length: usize) -> Result<Vec<u8>> {
-        let _ = checked_full_read_len(length as u64)?;
-        let mut out = Vec::with_capacity(length);
-        let (mut block, mut next) = self.read_meta_block(abs_block)?;
-        let mut pos = offset;
-        while out.len() < length {
-            if pos >= block.len() {
-                let (b, n) = self.read_meta_block(next)?;
-                block = b;
-                next = n;
-                pos = 0;
-                if block.is_empty() {
-                    break;
-                }
-            }
-            let take = core::cmp::min(length - out.len(), block.len() - pos);
-            out.extend_from_slice(&block[pos..pos + take]);
-            pos += take;
+        if me.inode_at(me.root)?.class != Class::Directory {
+            return Err(FoldError::Corrupt("squashfs: the root is not a directory"));
         }
-        Ok(out)
+        Ok(me)
     }
 
-    /// Where each data block starts: They follow `blocks_start` back to back.
-    fn block_offsets(blocks_start: u64, block_sizes: &[u32]) -> Result<Vec<u64>> {
-        let mut at = blocks_start;
-        block_sizes
-            .iter()
-            .map(|&bs| {
-                let here = at;
-                at = offset_in_image(at, u64::from(bs & SIZE_MASK))?;
-                Ok(here)
-            })
-            .collect()
+    /// The limits this volume is read under.
+    #[must_use]
+    pub fn read_policy(&self) -> &ReadPolicy {
+        &self.policy
     }
 
-    fn block_count(&self, size: u64, frag_idx: u32) -> usize {
-        let bs = u64::from(self.block_size);
-        if frag_idx != NO_FRAGMENT {
-            (size / bs) as usize
-        } else {
-            size.div_ceil(bs) as usize
+    /// Replace the limits. Blocks over the new cache caps are dropped.
+    pub fn set_read_policy(&mut self, policy: ReadPolicy) {
+        self.blocks.set_caps(&policy);
+        self.maps.clear();
+        self.policy = policy;
+    }
+
+    /// The owner, permissions and modification time `node`'s inode records.
+    /// [`FoldFrontend::metadata`] carries the mode only.
+    pub fn attributes(&mut self, node: NodeId) -> Result<Attributes> {
+        let head = self.inode(node)?.head;
+        Ok(Attributes {
+            mode: head.mode,
+            uid: self.id(head.uid)?,
+            gid: self.id(head.gid)?,
+            mtime: head.mtime,
+            inode_number: head.number,
+        })
+    }
+
+    /// The node with inode number `number`, through the export table that lets
+    /// a volume be served over NFS.
+    ///
+    /// A number that's 0 or past the volume's inode count is `NotFound`. An
+    /// image made without the table (`mksquashfs -no-exports`) is
+    /// `Unsupported`. An entry that leads to an inode with another number is
+    /// `Corrupt`.
+    pub fn node_by_inode_number(&mut self, number: u32) -> Result<NodeId> {
+        if self.tables.export == NO_TABLE {
+            return Err(FoldError::Unsupported(
+                "squashfs: the image has no export table",
+            ));
         }
-    }
-
-    /// Parse the inode at the given inode reference `(block << 16) | offset`.
-    fn parse_inode(&mut self, inode_ref: u64) -> Result<SquashInode> {
-        let abs = self
-            .inode_table_start
-            .checked_add(inode_ref >> 16)
-            .ok_or(FoldError::Corrupt("squashfs: inode reference out of range"))?;
-        let off = (inode_ref & 0xFFFF) as usize;
-        let itype = le_u16(&self.read_meta_span(abs, off, 16)?, 0)?;
-        match itype {
-            1 => {
-                let b = self.read_meta_span(abs, off, 32)?;
-                Ok(SquashInode {
-                    kind: FileKind::Directory,
-                    size: u64::from(le_u16(&b, 24)?),
-                    body: Body::Dir {
-                        abs_block: offset_in_image(
-                            self.directory_table_start,
-                            u64::from(le_u32(&b, 16)?),
-                        )?,
-                        offset: le_u16(&b, 26)?,
-                        size: u32::from(le_u16(&b, 24)?),
-                    },
-                })
-            }
-            8 => {
-                let b = self.read_meta_span(abs, off, 40)?;
-                let size = le_u32(&b, 20)?;
-                Ok(SquashInode {
-                    kind: FileKind::Directory,
-                    size: u64::from(size),
-                    body: Body::Dir {
-                        abs_block: offset_in_image(
-                            self.directory_table_start,
-                            u64::from(le_u32(&b, 24)?),
-                        )?,
-                        offset: le_u16(&b, 34)?,
-                        size,
-                    },
-                })
-            }
-            2 => {
-                let h = self.read_meta_span(abs, off, 32)?;
-                let blocks_start = u64::from(le_u32(&h, 16)?);
-                let frag_idx = le_u32(&h, 20)?;
-                let frag_off = le_u32(&h, 24)?;
-                let size = u64::from(le_u32(&h, 28)?);
-                let n = self.block_count(size, frag_idx);
-                let full = self.read_meta_span(abs, off, 32 + n * 4)?;
-                let block_sizes: Vec<u32> = (0..n)
-                    .map(|i| le_u32(&full, 32 + i * 4))
-                    .collect::<Result<_>>()?;
-                Ok(SquashInode {
-                    kind: FileKind::Regular,
-                    size,
-                    body: Body::File {
-                        block_offsets: Self::block_offsets(blocks_start, &block_sizes)?,
-                        block_sizes,
-                        frag_idx,
-                        frag_off,
-                    },
-                })
-            }
-            9 => {
-                let h = self.read_meta_span(abs, off, 56)?;
-                let blocks_start = le_u64(&h, 16)?;
-                let size = le_u64(&h, 24)?;
-                let frag_idx = le_u32(&h, 44)?;
-                let frag_off = le_u32(&h, 48)?;
-                let n = self.block_count(size, frag_idx);
-                let full = self.read_meta_span(abs, off, 56 + n * 4)?;
-                let block_sizes: Vec<u32> = (0..n)
-                    .map(|i| le_u32(&full, 56 + i * 4))
-                    .collect::<Result<_>>()?;
-                Ok(SquashInode {
-                    kind: FileKind::Regular,
-                    size,
-                    body: Body::File {
-                        block_offsets: Self::block_offsets(blocks_start, &block_sizes)?,
-                        block_sizes,
-                        frag_idx,
-                        frag_off,
-                    },
-                })
-            }
-            3 | 10 => {
-                let h = self.read_meta_span(abs, off, 24)?;
-                let target_size = checked_full_read_len(u64::from(le_u32(&h, 20)?))?;
-                let full = self.read_meta_span(abs, off, 24 + target_size)?;
-                let target = full
-                    .get(24..24 + target_size)
-                    .ok_or(FoldError::Corrupt("squashfs: symlink target OOB"))?
-                    .to_vec();
-                Ok(SquashInode {
-                    kind: FileKind::Symlink,
-                    size: target_size as u64,
-                    body: Body::Symlink(target),
-                })
-            }
-            _ => Ok(SquashInode {
-                kind: FileKind::Other,
-                size: 0,
-                body: Body::Other,
-            }),
+        if number == 0 || number > self.tables.inode_count {
+            return Err(FoldError::NotFound);
         }
-    }
-
-    fn intern(&mut self, inode_ref: u64, inode: SquashInode) -> NodeId {
-        if let Some(&id) = self.by_ref.get(&inode_ref) {
-            return id;
-        }
-        let id = self.nodes.len() as NodeId;
-        self.nodes.push(inode);
-        self.by_ref.insert(inode_ref, id);
-        id
-    }
-
-    fn inode(&self, node: NodeId) -> Result<SquashInode> {
-        self.nodes
-            .get(node as usize)
-            .cloned()
-            .ok_or(FoldError::NotFound)
-    }
-
-    /// Parse a directory listing into (name, child inode reference) pairs.
-    fn dir_entries(
-        &mut self,
-        abs_block: u64,
-        offset: u16,
-        size: u32,
-    ) -> Result<Vec<(String, u64)>> {
-        // `size` includes a 3-byte bias; a listing of <= 3 is empty.
-        let listing = self.read_meta_span(
-            abs_block,
-            usize::from(offset),
-            (size as usize).saturating_sub(3),
+        let inode_ref = export::inode_ref(
+            &mut self.blocks,
+            self.tables.export,
+            self.tables.end,
+            number,
         )?;
-        let mut out = Vec::new();
-        let mut p = 0;
-        while p + 12 <= listing.len() {
-            let count = le_u32(&listing, p)? as usize; // entries - 1
-            let start = u64::from(le_u32(&listing, p + 4)?); // inode metadata block
-            p += 12;
-            for _ in 0..count.saturating_add(1) {
-                if p + 8 > listing.len() {
-                    break;
+        if inode_ref >> 16 >= self.tables.directories - self.tables.inodes {
+            return Err(FoldError::Corrupt("squashfs: inode reference out of range"));
+        }
+        let inode = self.inode_at(inode_ref)?;
+        if inode.head.number != number {
+            return Err(FoldError::Corrupt(
+                "squashfs: export table entry leads to another inode",
+            ));
+        }
+        Ok(inode.class.node(inode_ref))
+    }
+
+    /// `node`'s extended attributes, in the order the image stores them. Each
+    /// name carries its prefix, `user.`, `trusted.` or `security.`.
+    ///
+    /// A value longer than 65,536 bytes, more attributes than
+    /// [`ReadPolicy::max_xattrs`] or more bytes than
+    /// [`ReadPolicy::max_xattr_bytes`] is `FileTooLarge`.
+    pub fn xattrs(&mut self, node: NodeId) -> Result<Vec<Xattr>> {
+        let index = match self.inode(node)?.xattr {
+            XattrIndex::Stated(index) => index,
+            XattrIndex::AfterTarget(mut cursor, len) => {
+                let mut target = Vec::new();
+                target
+                    .try_reserve_exact(len as usize)
+                    .map_err(|_| FoldError::Io("squashfs: out of memory"))?;
+                target.resize(len as usize, 0);
+                self.blocks.read_metadata(&mut cursor, &mut target)?;
+                let mut index = [0u8; 4];
+                self.blocks.read_metadata(&mut cursor, &mut index)?;
+                u32::from_le_bytes(index)
+            }
+        };
+        if index == NO_XATTR {
+            return Ok(Vec::new());
+        }
+        let table = match self.xattr_table {
+            Some(table) => table,
+            None => {
+                if self.tables.xattrs == NO_TABLE {
+                    return Err(FoldError::Corrupt(
+                        "squashfs: xattr index in an image with no xattr table",
+                    ));
                 }
-                let eoff = le_u16(&listing, p)?;
-                let nlen = usize::from(le_u16(&listing, p + 6)?) + 1;
-                let name = listing
-                    .get(p + 8..p + 8 + nlen)
-                    .ok_or(FoldError::Corrupt("squashfs: dir entry name OOB"))?;
-                out.push((
-                    String::from_utf8_lossy(name).into_owned(),
-                    (start << 16) | u64::from(eoff),
+                let table =
+                    XattrTable::read(&mut self.blocks.src, self.tables.xattrs, self.tables.end)?;
+                self.xattr_table = Some(table);
+                table
+            }
+        };
+        table.list(&mut self.blocks, index, &self.policy)
+    }
+
+    /// Entry `index` of the id table, which the caller has checked against its
+    /// length.
+    fn id(&mut self, index: u16) -> Result<u32> {
+        // An array of u64 pointers to metadata blocks of 2048 u32 ids each
+        // ("UID/GID Table" in the community description; libsqsh
+        // `table/id_table.c`). The blocks are written before the pointers, as
+        // backhand's writer also has it.
+        let group = u64::from(index / 2048);
+        let entries = match self.id_pointer {
+            Some((g, p)) if g == group => p,
+            _ => {
+                let mut ptr = [0u8; 8];
+                self.blocks
+                    .src
+                    .read_at(offset_in_image(self.tables.id_table, group * 8)?, &mut ptr)?;
+                let p = u64::from_le_bytes(ptr);
+                self.id_pointer = Some((group, p));
+                p
+            }
+        };
+        let mut cursor = MetaCursor {
+            block: entries,
+            offset: usize::from(index % 2048) * 4,
+            end: self.tables.id_table,
+        };
+        let mut id = [0u8; 4];
+        self.blocks.read_metadata(&mut cursor, &mut id)?;
+        Ok(u32::from_le_bytes(id))
+    }
+
+    fn inode_at(&mut self, inode_ref: u64) -> Result<Inode> {
+        let block = offset_in_image(self.tables.inodes, inode_ref >> 16)?;
+        let cursor = MetaCursor {
+            block,
+            offset: (inode_ref & 0xFFFF) as usize,
+            end: self.tables.directories,
+        };
+        read_inode(&mut self.blocks, cursor, self.tables.ids)
+    }
+
+    fn inode(&mut self, node: NodeId) -> Result<Inode> {
+        let (class, inode_ref) = Class::split(node)?;
+        let inode = self.inode_at(inode_ref)?;
+        if inode.class != class {
+            return Err(FoldError::Corrupt(
+                "squashfs: directory entry type does not match its inode",
+            ));
+        }
+        Ok(inode)
+    }
+
+    /// The id of `entry` of the directory `dir`, refused if the two can't be
+    /// parent and child.
+    ///
+    /// A directory's inode holds where its listing is, and the listing where its
+    /// entries' inodes are, so a writer has to have placed every subdirectory's
+    /// inode before the parent's. Holding to that order means no walk can come
+    /// back to a directory it's inside, and it takes nothing but the two
+    /// references, so the answer is the same whatever was asked before.
+    fn child(dir: NodeId, entry: &Entry) -> Result<NodeId> {
+        if entry.class == Class::Directory {
+            let (_, parent) = Class::split(dir)?;
+            if entry.inode_ref >= parent {
+                return Err(FoldError::Corrupt(
+                    "squashfs: directory loop: a subdirectory is not written before its parent",
                 ));
-                p += 8 + nlen;
             }
         }
-        Ok(out)
+        Ok(entry.class.node(entry.inode_ref))
     }
 
-    /// Read a fragment block (the shared tail block) and return its decompressed
-    /// bytes.
-    fn read_fragment(&mut self, idx: u32) -> Result<Vec<u8>> {
-        // The fragment table is an array of u64 pointers to metadata blocks of
-        // 16-byte fragment entries (512 per 8 KiB block).
-        let meta_blk = u64::from(idx / 512);
-        let in_block = (idx % 512) as usize;
-        let mut ptr = [0u8; 8];
-        self.src.read_at(
-            offset_in_image(self.fragment_table_start, meta_blk * 8)?,
-            &mut ptr,
-        )?;
-        let entry_block = u64::from_le_bytes(ptr);
-        let fe = self.read_meta_span(entry_block, in_block * 16, 16)?;
-        let start = le_u64(&fe, 0)?;
-        let raw_size = le_u32(&fe, 8)?;
-        self.read_data_block(start, raw_size)
-    }
-
-    /// Read one on-disk data/fragment block and decompress it if needed.
-    fn read_data_block(&mut self, at: u64, raw_size: u32) -> Result<Vec<u8>> {
-        let len = (raw_size & SIZE_MASK) as usize;
-        if len == 0 {
-            return Ok(Vec::new()); // sparse
+    /// Refuse a directory that holds a name twice. Listings are written sorted,
+    /// which shows it by comparing neighbors; one that isn't sorted is read
+    /// again into a set.
+    fn distinct_names(&mut self, mut listing: Listing) -> Result<()> {
+        let mut name = Vec::new();
+        let mut names = BTreeSet::new();
+        let mut seen = 0;
+        while listing.next(&mut self.blocks, &mut name)?.is_some() {
+            self.count_entry(&mut seen)?;
+            if !names.insert(name.clone()) {
+                return Err(FoldError::Corrupt("squashfs: duplicate name in directory"));
+            }
         }
-        let mut raw = vec![0u8; len];
-        self.src.read_at(at, &mut raw)?;
-        if raw_size & SIZE_UNCOMPRESSED != 0 {
-            Ok(raw)
+        Ok(())
+    }
+
+    /// A listing of `size` bytes plus 3 at `block` and `offset` of the
+    /// directory table.
+    fn listing_at(&self, block: u32, offset: u16, size: u32) -> Result<Listing> {
+        // The directory table runs up to the first fragment metadata block, or
+        // to the end of the file system when the image has no fragments.
+        let end = if self.tables.fragments >= self.tables.directories {
+            self.tables.fragments.min(self.tables.end)
         } else {
-            decode(self.codec, &raw, self.block_size as usize)
+            self.tables.end
+        };
+        let cursor = MetaCursor {
+            block: offset_in_image(self.tables.directories, u64::from(block))?,
+            offset: usize::from(offset),
+            end,
+        };
+        Ok(Listing::new(cursor, size))
+    }
+
+    /// The listing of the directory at `dir`.
+    fn listing(&mut self, dir: NodeId) -> Result<Listing> {
+        let Body::Directory {
+            block,
+            offset,
+            size,
+            ..
+        } = self.inode(dir)?.body
+        else {
+            return Err(FoldError::NotDirectory);
+        };
+        self.listing_at(block, offset, size)
+    }
+
+    /// Walk `listing` for `wanted`. `first` is the name its first entry has to
+    /// have, when the index gave one.
+    fn search(
+        &mut self,
+        mut listing: Listing,
+        wanted: &str,
+        order: Order,
+        first: Option<&[u8]>,
+    ) -> Result<Search> {
+        let mut stored = Vec::new();
+        let mut previous = Vec::new();
+        let mut seen = 0;
+        while let Some(entry) = listing.next(&mut self.blocks, &mut stored)? {
+            self.count_entry(&mut seen)?;
+            if order == Order::Sorted {
+                let follows = if seen == 1 {
+                    first.is_none_or(|name| stored == name)
+                } else {
+                    stored >= previous
+                };
+                if !follows {
+                    return Ok(Search::Misled);
+                }
+            }
+            if name_is(&stored, wanted) {
+                // A sorted listing has a second copy of a name right after the
+                // first, so this much of what `read_dir` refuses costs one
+                // entry to see.
+                previous.clone_from(&stored);
+                if listing.next(&mut self.blocks, &mut stored)?.is_some() && stored == previous {
+                    return Err(FoldError::Corrupt("squashfs: duplicate name in directory"));
+                }
+                return Ok(Search::Found(entry));
+            }
+            if order == Order::Sorted && stored.as_slice() > wanted.as_bytes() {
+                break;
+            }
+            core::mem::swap(&mut previous, &mut stored);
         }
+        Ok(Search::Absent)
+    }
+
+    /// The entry of `dir` called `wanted`.
+    fn find(&mut self, dir: NodeId, wanted: &str) -> Result<Option<Entry>> {
+        let Body::Directory {
+            block,
+            offset,
+            size,
+            index_count,
+            index,
+        } = self.inode(dir)?.body
+        else {
+            return Err(FoldError::NotDirectory);
+        };
+        let listing = self.listing_at(block, offset, size)?;
+        // A name shown with U+FFFD isn't the stored bytes, so it has no place in
+        // their order.
+        if index_count > 0 && !wanted.contains('\u{FFFD}') {
+            let start = dir_index::start(
+                &mut self.blocks,
+                index,
+                index_count,
+                &listing,
+                self.tables.directories,
+                wanted.as_bytes(),
+            )?;
+            let found = match start {
+                Start::Unusable => Ok(Search::Misled),
+                Start::Beginning => self.search(listing.clone(), wanted, Order::Sorted, None),
+                Start::At(from, first) => {
+                    // A point that leads nowhere is the index's fault; the walk
+                    // below says whether the listing is at fault too.
+                    match self.search(from, wanted, Order::Sorted, Some(&first)) {
+                        Err(FoldError::Corrupt(_)) => Ok(Search::Misled),
+                        other => other,
+                    }
+                }
+            };
+            match found? {
+                Search::Found(entry) => return Ok(Some(entry)),
+                Search::Absent => return Ok(None),
+                Search::Misled => {}
+            }
+        }
+        Ok(match self.search(listing, wanted, Order::Any, None)? {
+            Search::Found(entry) => Some(entry),
+            Search::Absent | Search::Misled => None,
+        })
+    }
+
+    fn count_entry(&self, seen: &mut usize) -> Result<()> {
+        if *seen >= self.policy.max_dir_entries {
+            return Err(FoldError::FileTooLarge {
+                size: *seen as u64 + 1,
+                max: self.policy.max_dir_entries as u64,
+            });
+        }
+        *seen += 1;
+        Ok(())
+    }
+
+    /// The stored offset and size word of fragment `index`.
+    fn fragment(&mut self, index: u32) -> Result<(u64, u32)> {
+        // The fragment table is an array of u64 pointers to metadata blocks of
+        // 16-byte fragment entries, 512 per 8 KiB block ("Fragment Table" in the
+        // community description; libsqsh `sqsh_data_private.h`).
+        if index >= self.tables.fragment_count {
+            return Err(FoldError::Corrupt("squashfs: fragment index out of range"));
+        }
+        let group = u64::from(index / 512);
+        let entries = match self.fragment_pointer {
+            Some((g, p)) if g == group => p,
+            _ => {
+                let mut ptr = [0u8; 8];
+                self.blocks
+                    .src
+                    .read_at(offset_in_image(self.tables.fragments, group * 8)?, &mut ptr)?;
+                let p = u64::from_le_bytes(ptr);
+                self.fragment_pointer = Some((group, p));
+                p
+            }
+        };
+        let mut cursor = MetaCursor {
+            block: entries,
+            offset: (index % 512) as usize * 16,
+            end: self.tables.fragments.min(self.tables.end),
+        };
+        let mut entry = [0u8; 16];
+        self.blocks.read_metadata(&mut cursor, &mut entry)?;
+        Ok((le_u64(&entry, 0)?, le_u32(&entry, 8)?))
     }
 }
 
@@ -340,80 +513,57 @@ impl<S: BlockSource> FoldFrontend<S> for SquashFs<S> {
     }
 
     fn open(src: S, _cx: &mut SubstrateCtx<'_>) -> Result<Self> {
-        let mut sb = [0u8; 96];
-        if src.len() < 96 {
-            return Err(FoldError::Corrupt(
-                "squashfs: source shorter than superblock",
-            ));
-        }
-        let mut src = src;
-        src.read_at(0, &mut sb)?;
-        if le_u32(&sb, 0)? != MAGIC {
-            return Err(FoldError::Corrupt("squashfs: bad magic"));
-        }
-        let codec = match le_u16(&sb, 20)? {
-            1 => Codec::Zlib,
-            3 => Codec::Lzo,
-            4 => Codec::Xz,
-            5 => Codec::Lz4,
-            6 => Codec::Zstd,
-            2 => return Err(FoldError::Unsupported("squashfs: legacy lzma1 compression")),
-            _ => return Err(FoldError::Unsupported("squashfs: unknown compression id")),
-        };
-        let block_size = le_u32(&sb, 12)?;
-        if block_size == 0 || block_size > (1 << 20) {
-            return Err(FoldError::Corrupt("squashfs: implausible block size"));
-        }
-        let root_ref = le_u64(&sb, 32)?;
-        let mut me = SquashFs {
-            src,
-            codec,
-            block_size,
-            inode_table_start: le_u64(&sb, 64)?,
-            directory_table_start: le_u64(&sb, 72)?,
-            fragment_table_start: le_u64(&sb, 80)?,
-            nodes: Vec::new(),
-            by_ref: BTreeMap::new(),
-        };
-        let root = me.parse_inode(root_ref)?;
-        me.intern(root_ref, root); // node 0
-        Ok(me)
+        Self::open_with_policy(src, ReadPolicy::default())
     }
 
     fn root(&self) -> NodeId {
-        0
+        Class::Directory.node(self.root)
     }
 
     fn lookup(
         &mut self,
         dir: NodeId,
         name: &str,
-        cx: &mut SubstrateCtx<'_>,
+        _cx: &mut SubstrateCtx<'_>,
     ) -> Result<Option<NodeId>> {
-        Ok(self
-            .read_dir(dir, cx)?
-            .into_iter()
-            .find(|e| e.name == name)
-            .map(|e| e.node))
+        let Some(entry) = self.find(dir, name)? else {
+            return Ok(None);
+        };
+        Self::child(dir, &entry).map(Some)
     }
 
     fn read_dir(&mut self, dir: NodeId, _cx: &mut SubstrateCtx<'_>) -> Result<Vec<DirEntry>> {
-        let inode = self.inode(dir)?;
-        let Body::Dir {
-            abs_block,
-            offset,
-            size,
-        } = inode.body
-        else {
-            return Err(FoldError::NotDirectory);
-        };
-        let entries = self.dir_entries(abs_block, offset, size)?;
-        let mut out = Vec::with_capacity(entries.len());
-        for (name, child_ref) in entries {
-            let child = self.parse_inode(child_ref)?;
-            let kind = child.kind;
-            let node = self.intern(child_ref, child);
-            out.push(DirEntry { name, node, kind });
+        let mut listing = self.listing(dir)?;
+        let start = listing.clone();
+        let mut stored = Vec::new();
+        let mut previous = Vec::new();
+        let mut sorted = true;
+        let mut seen = 0;
+        let mut out = Vec::new();
+        let mut directories = BTreeSet::new();
+        while let Some(entry) = listing.next(&mut self.blocks, &mut stored)? {
+            self.count_entry(&mut seen)?;
+            if sorted && seen > 1 {
+                if stored == previous {
+                    return Err(FoldError::Corrupt("squashfs: duplicate name in directory"));
+                }
+                sorted = stored > previous;
+            }
+            core::mem::swap(&mut previous, &mut stored);
+            // Directories can't be hard linked.
+            if entry.class == Class::Directory && !directories.insert(entry.inode_ref) {
+                return Err(FoldError::Corrupt("squashfs: directory listed twice"));
+            }
+            out.try_reserve(1)
+                .map_err(|_| FoldError::Io("squashfs: out of memory"))?;
+            out.push(DirEntry {
+                name: copy_name(&previous)?,
+                node: Self::child(dir, &entry)?,
+                kind: entry.class.kind(),
+            });
+        }
+        if !sorted {
+            self.distinct_names(start)?;
         }
         Ok(out)
     }
@@ -421,9 +571,9 @@ impl<S: BlockSource> FoldFrontend<S> for SquashFs<S> {
     fn metadata(&mut self, node: NodeId, _cx: &mut SubstrateCtx<'_>) -> Result<Metadata> {
         let inode = self.inode(node)?;
         Ok(Metadata {
-            kind: inode.kind,
+            kind: inode.class.kind(),
             size: inode.size,
-            mode: 0,
+            mode: inode.head.mode & 0o7777,
         })
     }
 
@@ -436,82 +586,97 @@ impl<S: BlockSource> FoldFrontend<S> for SquashFs<S> {
     ) -> Result<usize> {
         let inode = self.inode(node)?;
         let Body::File {
-            block_sizes,
-            block_offsets,
+            blocks_start,
+            block_list,
             frag_idx,
             frag_off,
-        } = &inode.body
+        } = inode.body
         else {
-            return Err(if inode.kind == FileKind::Directory {
+            return Err(if inode.class == Class::Directory {
                 FoldError::IsDirectory
             } else {
                 FoldError::Unsupported("squashfs: read of a non-regular inode")
             });
         };
-        if off >= inode.size {
+        if off >= inode.size || buf.is_empty() {
             return Ok(0);
         }
-        // Only the blocks the window touches are read and decoded, so a read
-        // costs at most one block beyond its length, whatever the file's size.
-        let bs = u64::from(self.block_size);
-        let end = core::cmp::min(inode.size, off.saturating_add(buf.len() as u64));
+        let bs = u64::from(self.blocks.block_size);
+        let block_count = if frag_idx == NO_FRAGMENT {
+            inode.size.div_ceil(bs)
+        } else {
+            inode.size / bs
+        };
+        if block_count > self.policy.max_file_blocks {
+            return Err(FoldError::FileTooLarge {
+                size: inode.size,
+                max: self.policy.max_file_blocks.saturating_mul(bs),
+            });
+        }
+        let end = inode.size.min(off.saturating_add(buf.len() as u64));
+        let total =
+            usize::try_from(end - off).map_err(|_| FoldError::Corrupt("squashfs: read window"))?;
+        let mut out = buf
+            .get_mut(..total)
+            .ok_or(FoldError::Corrupt("squashfs: read window"))?;
         let mut pos = off;
+        let mut position = None;
+        // Only the blocks the window touches are read and decoded.
         while pos < end {
-            let idx = (pos / bs) as usize;
+            let index = pos / bs;
             let within = (pos % bs) as usize;
-            let block_len = core::cmp::min(bs, inode.size - idx as u64 * bs) as usize;
-            let want = core::cmp::min(block_len - within, (end - pos) as usize);
-            let dst = &mut buf[(pos - off) as usize..(pos - off) as usize + want];
-            if let Some(&raw) = block_sizes.get(idx) {
+            let block_len = bs.min(inode.size - index * bs) as usize;
+            let want = (block_len - within).min(out.len());
+            let (dst, rest) = out.split_at_mut(want);
+            if index < block_count {
+                let mut at = match position {
+                    Some(p) => p,
+                    None => self.maps.position(
+                        &mut self.blocks,
+                        node,
+                        Position::new(block_list, blocks_start),
+                        index,
+                    )?,
+                };
+                let (stored_at, raw) = at.step(&mut self.blocks)?;
+                position = Some(at);
                 if raw & SIZE_MASK == 0 {
-                    // A sparse block: all zeros, stored as nothing.
+                    // A sparse block: All zeros, stored as nothing.
                     dst.fill(0);
                 } else {
-                    let block = self.read_data_block(block_offsets[idx], raw)?;
+                    let block = self.blocks.data_block(Kind::Data, stored_at, raw)?;
                     let src = block.get(within..within + want).ok_or(FoldError::Corrupt(
                         "squashfs: data block shorter than its file",
                     ))?;
                     dst.copy_from_slice(src);
                 }
-            } else if *frag_idx != NO_FRAGMENT && idx == block_sizes.len() {
+            } else if frag_idx != NO_FRAGMENT && index == block_count {
                 // The tail lives in a shared fragment block.
-                let frag = self.read_fragment(*frag_idx)?;
-                let start = *frag_off as usize + within;
-                let src = frag
-                    .get(start..start + want)
+                let (stored_at, raw) = self.fragment(frag_idx)?;
+                let block = self.blocks.data_block(Kind::Fragment, stored_at, raw)?;
+                let src = (frag_off as usize)
+                    .checked_add(within)
+                    .and_then(|start| block.get(start..start.checked_add(want)?))
                     .ok_or(FoldError::Corrupt("squashfs: fragment tail OOB"))?;
                 dst.copy_from_slice(src);
             } else {
                 return Err(FoldError::Corrupt("squashfs: file longer than its blocks"));
             }
+            out = rest;
             pos += want as u64;
         }
-        Ok((end - off) as usize)
+        Ok(total)
     }
 
     fn read_link(&mut self, node: NodeId, _cx: &mut SubstrateCtx<'_>) -> Result<Option<Vec<u8>>> {
-        match self.inode(node)?.body {
-            Body::Symlink(t) => Ok(Some(t)),
-            _ => Ok(None),
-        }
+        let Body::Symlink { mut target, len } = self.inode(node)?.body else {
+            return Ok(None);
+        };
+        let mut out = Vec::new();
+        out.try_reserve_exact(len as usize)
+            .map_err(|_| FoldError::Io("squashfs: out of memory"))?;
+        out.resize(len as usize, 0);
+        self.blocks.read_metadata(&mut target, &mut out)?;
+        Ok(Some(out))
     }
-}
-
-fn le_u16(b: &[u8], o: usize) -> Result<u16> {
-    b.get(o..o + 2)
-        .and_then(|s| s.try_into().ok())
-        .map(u16::from_le_bytes)
-        .ok_or(FoldError::Corrupt("squashfs: truncated u16"))
-}
-fn le_u32(b: &[u8], o: usize) -> Result<u32> {
-    b.get(o..o + 4)
-        .and_then(|s| s.try_into().ok())
-        .map(u32::from_le_bytes)
-        .ok_or(FoldError::Corrupt("squashfs: truncated u32"))
-}
-fn le_u64(b: &[u8], o: usize) -> Result<u64> {
-    b.get(o..o + 8)
-        .and_then(|s| s.try_into().ok())
-        .map(u64::from_le_bytes)
-        .ok_or(FoldError::Corrupt("squashfs: truncated u64"))
 }

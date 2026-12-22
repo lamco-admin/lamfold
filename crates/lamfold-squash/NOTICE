@@ -1,21 +1,102 @@
-lamfold-squash — third-party attribution
+lamfold-squash: Third-party attribution
 
 lamfold-squash is original Lamco Development work (MIT OR Apache-2.0),
-clean-roomed from the public SquashFS 4.0 on-disk format:
+clean-roomed from the public SquashFS 4.0 on-disk format.
 
-  SquashFS Binary Format — kernel Documentation/filesystems/squashfs.rst
-                           + the community-maintained format description
-  (superblock, compressed 8 KiB metadata blocks, inode/directory tables,
-   data blocks, the shared fragment table)
+Provenance of the on-disk layouts
+
+The xattr table, xattr id table and lookup, export table, prefix ids and flag
+values were first written from prior knowledge, without a fetched source. They
+were then verified against the sources below. The other layouts carried no
+per-element citation when written and were checked in the same pass. No text or
+code was copied from any of these sources.
+
+  [F] Community format description, https://dr-emann.github.io/squashfs/
+      (CC BY-SA 4.0)
+  [K] Linux Documentation/filesystems/squashfs.rst (marked GPL-2.0;
+      documentation, read as a format description; it gives no field offsets
+      for the xattr or export tables)
+  [S] libsqsh, https://github.com/Gottox/libsqsh, commit f5d687f
+      (BSD-2-Clause, in LICENSE and in each file read)
+  [B] backhand, https://github.com/wcampbell0x2a/backhand, commit 8d558cc
+      (MIT OR Apache-2.0)
+
+In the table, "data.h" is [S] common/include/sqsh_data_private.h.
+
+  Element and confirming sources
+  Superblock fields, magic, version, compression ids, block size and log
+      [F] "The superblock"; [S] data.h:437-459
+  Compressor options flag 0x0400, the only superblock flag read
+      [F] "Superblock Flags"; [S] include/sqsh_data.h:73
+  All ones for an absent table
+      [B] backhand/src/v4/squashfs.rs:91 ([F] is silent)
+  Metadata block header: 0x8000 stored, 0x7FFF length, 8 KiB
+      [F] "Metadata Blocks"; [K] 3.2; [S] data.h:420-425,
+      common/src/data/metablock_data.c:38-44
+  Size word: Bit 24 stored, the other bits length, zero length sparse
+      [F] "Datablocks & Fragments"; [S] common/include/sqsh_common_private.h:71-77
+  xz options block: Position, 8 bytes, dictionary then filters, dictionary shape
+      [F] "Compression Options"; [S] data.h:50-53,
+      libsqsh/src/archive/compression_options.c:64-68
+      The BCJ filter bits are not read: An xz stream names its own filters.
+      The gzip, LZ4, Zstd and LZO options are not read.
+  Inode reference: 16-bit offset, block above it
+      [F] "Inode References"; [K] 3.2
+  Inode header, types 1 to 14, every inode body and its xattr index
+      [F] "Inode Header" and each inode type; [S] data.h:158-173, 182-263
+  Extended symlink: The xattr index follows the target
+      [F] "Extended Symlink"; [S] common/src/data/inode_data.c:291-318
+  Directory header and entry, names stored one short, 256 entries, size plus 3
+      [F] "Directory Table", "Directory Header", "Directory Entry";
+      [S] data.h:106-119
+  Directory index: Fields, block relative to the directory table, byte offset
+  into the listing
+      [F] "Directory Index"; [S] data.h:175-180,
+      libsqsh/src/directory/directory_iterator.c:62-64, 88-140
+  ID table: u32 ids, 2048 to a block, u64 block pointers
+      [F] "UID/GID Table"; [S] libsqsh/src/table/id_table.c:43-44,
+      libsqsh/src/table/table.c:69-71, 118-123
+  Fragment table and 16-byte entry, 512 to a block
+      [F] "Fragment Table", "Fragment Block Entry"; [S] data.h:143-147
+  Export table: u64 references, 1024 to a block, index is inode number less 1
+      [F] "Export Table"; [S] libsqsh/src/table/export_table.c:43-46, 66
+  Xattr id table header (lists start u64, count u32, unused u32) and pointers
+      [F] "Xattr ID Table"; [S] data.h:521-526
+  Xattr lookup entry (reference u64, count u32, size u32), 512 to a block
+      [F] "Xattr Lookup Table"; [S] data.h:515-519
+  Xattr references are relative to the first list block
+      [S] libsqsh/src/xattr/xattr_iterator.c:73-83, 139-150 ([F] calls the
+      position absolute in one place and relative in another)
+  Xattr key entry; the name size excludes the prefix
+      [F] "Xattr Key Entry"; [S] data.h:504-508, xattr_iterator.c:202-208
+      ([F] also gives the name's length as name_size less the prefix, which
+      [S] contradicts)
+  Prefix ids 0 user., 1 trusted., 2 security.
+      [F] "Xattr Table"; [S] include/sqsh_data.h:135-138,
+      xattr_iterator.c:264-274
+  Out-of-line flag 0x0100
+      [F] "Xattr Key Entry"; [S] xattr_iterator.c:248-257
+  Value entry; out of line, an 8-byte reference to another value entry
+      [F] "Xattr Value Entry"; [S] data.h:510-513, xattr_iterator.c:132-167
+  Fragment and ID metadata blocks precede their pointers
+      [B] backhand/src/v4/filesystem/writer.rs:960
+
+No permitted source covers these, which the reader relies on. They rest on
+images from mksquashfs, checked with unsquashfs:
+
+  The export table's metadata blocks precede its pointers.
+  The xattr lists precede the xattr id blocks, which precede the header.
+  A subdirectory's inode is written before its parent's (the loop check).
 
 Permissive implementations consulted ONLY as architecture references and as test
 oracles (never copied):
 
   backhand (wcampbell)     MIT          (no_std-friendly reader shape)
-  squashfs-ng deku notes   permissive   (field-layout cross-check)
+  libsqsh (Enno Boland)    BSD-2-Clause (architecture reference, test reader and
+                                         the layout check above; no code taken)
 
-The following GPL implementations were explicitly FENCED OFF — not read, not
-transcribed — to preserve the clean-room:
+The following GPL implementations were explicitly FENCED OFF (not read, not
+transcribed) to preserve the clean-room:
 
   Linux kernel fs/squashfs   GPL-2.0
   squashfs-tools (mksquashfs/unsquashfs)   GPL-2.0

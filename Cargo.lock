@@ -138,6 +138,8 @@ name = "lamfold-squash"
 version = "0.1.1"
 dependencies = [
  "lamfold",
+ "ruzstd",
+ "sha2",
 ]
 
 [[package]]

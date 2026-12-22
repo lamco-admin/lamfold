@@ -12,10 +12,11 @@
 //! on-disk layout (superblock, compressed metadata blocks, inodes, directory
 //! listings, data blocks, fragments).
 //!
-//! Scope: the read path for basic + extended directories/files, symlinks,
-//! inline directory listings, full data blocks, and fragments. Deferred: xattrs,
-//! the export/lookup table, the directory index (we linear-scan), and sparse
-//! optimisation beyond zero-fill.
+//! Scope: The read path for basic and extended inodes, directory listings, data
+//! blocks, sparse blocks, fragments, extended attributes and the export table.
+//!
+//! Blocks are decoded when a request first needs them and kept in caches bounded
+//! by bytes; [`ReadPolicy`] sets the bounds.
 //!
 //! Derived only from the public SquashFS format documentation (kernel
 //! `Documentation/filesystems/squashfs` + the community spec); the GPL kernel
@@ -26,6 +27,28 @@
 
 extern crate alloc;
 
+mod attributes;
+mod block_cache;
+mod block_map;
+mod decoded;
+mod dir_index;
+mod directory;
+mod export;
+mod fields;
+mod inode;
+mod node;
+mod offset;
+mod policy;
 mod squash;
+mod superblock;
+mod xattr;
 
+pub use attributes::Attributes;
+pub use offset::OffsetSource;
+pub use policy::{
+    ReadPolicy, DEFAULT_DATA_CACHE_BYTES, DEFAULT_FRAGMENT_CACHE_BYTES, DEFAULT_MAX_DIR_ENTRIES,
+    DEFAULT_MAX_FILE_BLOCKS, DEFAULT_MAX_XATTRS, DEFAULT_MAX_XATTR_BYTES,
+    DEFAULT_METADATA_CACHE_BYTES,
+};
 pub use squash::SquashFs;
+pub use xattr::Xattr;
