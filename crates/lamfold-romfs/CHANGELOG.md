@@ -8,19 +8,28 @@ All notable changes to lamfold-romfs are documented here. The format is based on
 
 ### Changed
 
-- `metadata` returns permission bits in `mode`, which was always 0:
-  0644, or 0755 with the header's executable flag, and 0777 for a symlink.
-- A directory of more than 1,048,576 headers is refused with `FileTooLarge`.
-- A symlink target over 4096 bytes is refused with `FileTooLarge`.
+- `Metadata::mode` carries permission bits, where it was always 0: 0644, or 0755
+  when the header's executable flag is set, and 0777 for a symlink. The file type
+  is in `kind`.
+- A directory of more than 1,048,576 headers is `FileTooLarge`, and so is a
+  symlink target over 4096 bytes (Linux's `PATH_MAX`).
+- Use the crate with the `lamfold` release it ships with: `SubstrateCtx` no longer
+  has a `cache` field.
 
 ### Fixed
 
-- A directory chain whose next pointer loops is refused as corrupt. It made one
-  listing cost a million header reads and return a million entries. The chain is
-  checked with Brent's cycle detection before anything is collected, so a loop
-  costs a few reads and no memory, however large the image is.
+- A directory chain whose next pointer loops is `Corrupt("romfs: directory chain
+  loops")`. It made one listing cost a million header reads and return a million
+  entries. The chain is checked with Brent's cycle detection before anything is
+  collected, so a loop costs a few reads and constant memory however large the
+  image is.
+
+### Hardening
+
 - A symlink header claiming hundreds of megabytes made `read_link` allocate that
-  much before reading anything, which aborts where the heap is smaller.
+  much before reading anything, which aborts where the heap is smaller. The
+  length is checked first, and an allocation that fails is `Io("romfs: out of
+  memory")`.
 
 ## [0.1.1] - 2026-10-15
 
