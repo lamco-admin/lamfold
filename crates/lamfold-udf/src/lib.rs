@@ -4,7 +4,7 @@
 //! physical partition, which is what revisions 1.02 to 2.01 write on hard
 //! disks, flash, DVD-ROM and DVD-RAM. It reads over a lamfold
 //! [`lamfold::BlockSource`] and implements [`lamfold::FoldFrontend`], so it
-//! composes through `dispatch_fs_over_source` like every other frontend and
+//! composes with the other lamfold frontends and
 //! sits beside `lamfold-iso` on UDF Bridge optical media.
 //!
 //! Read: Logical blocks of 512 to 4096 bytes, the anchors at sector 256 and
